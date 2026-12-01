@@ -1,0 +1,216 @@
+// Base SQLite de Vega : bibliothèque de morceaux avec leurs tablatures (accords + paroles)
+const Database = require("better-sqlite3");
+const Chart = require("../shared/chart.js");
+
+let db = null;
+
+const COVER_RE = /^[A-Za-z0-9-]{8,64}\.(?:jpg|png)$/;
+const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|webm)$/i;
+
+function init(file) {
+  db = new Database(file);
+  db.pragma("foreign_keys = ON");
+  migrate();
+  return db;
+}
+
+function close() {
+  if (db) db.close();
+  db = null;
+}
+
+function migrate() {
+  const version = db.pragma("user_version", { simple: true });
+  if (version < 1) {
+    db.exec(`
+      CREATE TABLE songs (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        title       TEXT NOT NULL,
+        artist      TEXT NOT NULL DEFAULT '',
+        album       TEXT NOT NULL DEFAULT '',
+        year        INTEGER,
+        genre       TEXT NOT NULL DEFAULT '',
+        song_key    TEXT NOT NULL DEFAULT '',
+        capo        INTEGER NOT NULL DEFAULT 0 CHECK (capo BETWEEN 0 AND 12),
+        tuning      TEXT NOT NULL DEFAULT 'EADGBE',
+        bpm         INTEGER CHECK (bpm IS NULL OR bpm BETWEEN 20 AND 300),
+        difficulty  INTEGER CHECK (difficulty IS NULL OR difficulty BETWEEN 1 AND 3),
+        chart       TEXT NOT NULL DEFAULT '',          -- accords au-dessus des paroles (format Ultimate Guitar)
+        chord_count INTEGER NOT NULL DEFAULT 0,        -- nombre d'accords différents détectés dans la tablature
+        notes       TEXT NOT NULL DEFAULT '',
+        tags        TEXT NOT NULL DEFAULT '',          -- étiquettes séparées par des virgules, en minuscules
+        favorite    INTEGER NOT NULL DEFAULT 0,
+        transpose   INTEGER NOT NULL DEFAULT 0,        -- transposition mémorisée pour ce morceau
+        cover       TEXT,                              -- fichier de pochette dans le dossier covers
+        audio_path  TEXT,                              -- fichier audio local (chemin)
+        preview_url TEXT NOT NULL DEFAULT '',          -- extrait de 30 s (iTunes)
+        duration_ms INTEGER,
+        plays       INTEGER NOT NULL DEFAULT 0,
+        last_played TEXT,
+        created_at  TEXT NOT NULL DEFAULT (date('now')),
+        source_id   TEXT
+      );
+      CREATE INDEX idx_songs_artist ON songs(artist COLLATE NOCASE);
+    `);
+    db.pragma("user_version = 1");
+  }
+}
+
+/* ---------- Utilitaires ---------- */
+
+const str = (v, max = 200) => String(v ?? "").trim().slice(0, max);
+const intOrNull = (v, lo, hi) => {
+  if (v === "" || v == null) return null;
+  const n = parseInt(v, 10);
+  return Number.isFinite(n) && n >= lo && n <= hi ? n : null;
+};
+const need = (cond, msg) => { if (!cond) throw new Error(msg); };
+const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+const cleanTags = (t) =>
+  [...new Set((Array.isArray(t) ? t : String(t || "").split(",")).map((x) => String(x).trim().toLowerCase().slice(0, 30)).filter(Boolean))].slice(0, 12).join(",");
+
+function cleanSong(d) {
+  const title = str(d.title, 150);
+  need(title, "Le titre est obligatoire.");
+  // La tablature est nettoyée à l'enregistrement : balises UG retirées, ChordPro converti en accords sur les paroles
+  const norm = Chart.normalize(d.chart);
+  const chart = norm.text.slice(0, 60000);
+  const audio = d.audio_path ? String(d.audio_path) : null;
+  need(!audio || AUDIO_EXT.test(audio), "Format audio non pris en charge.");
+  return {
+    title,
+    artist: str(d.artist || norm.meta.artist, 100),
+    album: str(d.album, 120),
+    year: intOrNull(d.year, 1000, 2100),
+    genre: str(d.genre, 40),
+    song_key: str(d.song_key || norm.meta.key, 12),
+    capo: intOrNull(d.capo ?? norm.meta.capo, 0, 12) ?? 0,
+    tuning: str(d.tuning || "EADGBE", 20),
+    bpm: intOrNull(d.bpm, 20, 300),
+    difficulty: intOrNull(d.difficulty, 1, 3),
+    chart,
+    chord_count: Chart.extractChords(chart).length,
+    notes: str(d.notes, 2000),
+    tags: cleanTags(d.tags),
+    cover: d.cover && COVER_RE.test(String(d.cover)) ? String(d.cover) : null,
+    audio_path: audio,
+    preview_url: /^https:\/\//.test(d.preview_url || "") ? String(d.preview_url).slice(0, 400) : "",
+    duration_ms: intOrNull(d.duration_ms, 1000, 7200000),
+    source_id: d.source_id ? str(d.source_id, 40) : null,
+  };
+}
+
+const LIST_COLS = `id, title, artist, album, year, genre, song_key, capo, tuning, bpm, difficulty, chord_count, tags, favorite,
+  cover, (audio_path IS NOT NULL) AS has_audio, (preview_url != '') AS has_preview, (chart != '') AS has_chart, plays, last_played, created_at`;
+
+const SORTS = {
+  recent: "created_at DESC, id DESC",
+  title: "title COLLATE NOCASE",
+  artist: "artist COLLATE NOCASE, title COLLATE NOCASE",
+  played: "(last_played IS NULL), last_played DESC, id DESC",
+  plays: "plays DESC, title COLLATE NOCASE",
+};
+
+const rowOut = (r) => ({ ...r, favorite: !!r.favorite, has_audio: !!r.has_audio, has_preview: !!r.has_preview, has_chart: !!r.has_chart });
+
+/* ---------- API ---------- */
+
+const api = {
+  meta: () => ({ audioExtensions: AUDIO_EXT.source }),
+
+  listSongs: ({ q, tag, status, sort } = {}) => {
+    const where = [];
+    const p = {};
+    if (q && String(q).trim()) {
+      p.like = `%${String(q).trim().replace(/[%_]/g, "")}%`;
+      where.push("(title LIKE @like OR artist LIKE @like OR album LIKE @like OR tags LIKE @like OR chart LIKE @like)");
+    }
+    if (tag) { where.push("(',' || tags || ',') LIKE @tag"); p.tag = `%,${String(tag).toLowerCase()},%`; }
+    if (status === "favorites") where.push("favorite = 1");
+    else if (status === "withchords") where.push("chord_count > 0");
+    else if (status === "nochords") where.push("chord_count = 0");
+    else if (status === "audio") where.push("audio_path IS NOT NULL");
+    return db
+      .prepare(`SELECT ${LIST_COLS} FROM songs ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY ${SORTS[sort] || SORTS.recent}`)
+      .all(p)
+      .map(rowOut);
+  },
+
+  getSong: (id) => {
+    const s = db.prepare("SELECT * FROM songs WHERE id = ?").get(id);
+    need(s, "Morceau introuvable.");
+    return { ...s, favorite: !!s.favorite, chords: Chart.extractChords(s.chart) };
+  },
+
+  addSong: (data) => {
+    const c = cleanSong(data);
+    return db
+      .prepare(
+        `INSERT INTO songs (title, artist, album, year, genre, song_key, capo, tuning, bpm, difficulty, chart, chord_count, notes,
+           tags, cover, audio_path, preview_url, duration_ms, source_id)
+         VALUES (@title, @artist, @album, @year, @genre, @song_key, @capo, @tuning, @bpm, @difficulty, @chart, @chord_count, @notes,
+           @tags, @cover, @audio_path, @preview_url, @duration_ms, @source_id)`
+      )
+      .run(c).lastInsertRowid;
+  },
+
+  updateSong: (id, data) => {
+    const cur = db.prepare("SELECT cover, preview_url, duration_ms, source_id FROM songs WHERE id = ?").get(id);
+    need(cur, "Morceau introuvable.");
+    // La pochette, l'extrait et la durée viennent de la recherche : on les conserve si l'éditeur ne les renvoie pas
+    const c = cleanSong({ cover: cur.cover, preview_url: cur.preview_url, duration_ms: cur.duration_ms, source_id: cur.source_id, ...data });
+    return db
+      .prepare(
+        `UPDATE songs SET title=@title, artist=@artist, album=@album, year=@year, genre=@genre, song_key=@song_key, capo=@capo,
+           tuning=@tuning, bpm=@bpm, difficulty=@difficulty, chart=@chart, chord_count=@chord_count, notes=@notes, tags=@tags,
+           cover=@cover, audio_path=@audio_path, preview_url=@preview_url, duration_ms=@duration_ms WHERE id=@id`
+      )
+      .run({ ...c, id }).changes;
+  },
+
+  deleteSong: (id) => db.prepare("DELETE FROM songs WHERE id = ?").run(id).changes,
+
+  setFavorite: (id, on) => db.prepare("UPDATE songs SET favorite = ? WHERE id = ?").run(on ? 1 : 0, id).changes,
+
+  setTranspose: (id, n) => db.prepare("UPDATE songs SET transpose = ? WHERE id = ?").run(Math.max(-11, Math.min(11, parseInt(n, 10) || 0)), id).changes,
+
+  recordPlay: (id) => db.prepare("UPDATE songs SET plays = plays + 1, last_played = ? WHERE id = ?").run(localDate(), id).changes,
+
+  // Pour repérer, dans les résultats de recherche, les morceaux déjà présents
+  libraryIndex: () => db.prepare("SELECT id, title, artist, source_id FROM songs").all(),
+
+  listTags: () => {
+    const counts = new Map();
+    for (const r of db.prepare("SELECT tags FROM songs WHERE tags != ''").all()) for (const t of r.tags.split(",")) counts.set(t, (counts.get(t) || 0) + 1);
+    return [...counts.entries()].map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  },
+
+  dashboard: () => {
+    const t = db
+      .prepare(
+        `SELECT COUNT(*) AS songs, COUNT(DISTINCT lower(NULLIF(artist, ''))) AS artists, COALESCE(SUM(chord_count > 0), 0) AS with_chords,
+                COALESCE(SUM(favorite), 0) AS favorites, COALESCE(SUM(plays), 0) AS plays, COALESCE(SUM(audio_path IS NOT NULL), 0) AS with_audio
+         FROM songs`
+      )
+      .get();
+    const list = (where, order, n) => db.prepare(`SELECT ${LIST_COLS} FROM songs ${where} ORDER BY ${order} LIMIT ${n}`).all().map(rowOut);
+    return {
+      ...t,
+      recentlyPlayed: list("WHERE last_played IS NOT NULL", SORTS.played, 6),
+      favoriteSongs: list("WHERE favorite = 1", SORTS.title, 6),
+      toComplete: list("WHERE chord_count = 0", SORTS.recent, 6),
+      mostPlayed: list("WHERE plays > 0", SORTS.plays, 5),
+      recentlyAdded: list("", SORTS.recent, 6),
+    };
+  },
+
+  // Fichiers de pochettes référencés (ménage des fichiers orphelins)
+  coverFiles: () => db.prepare("SELECT DISTINCT cover FROM songs WHERE cover IS NOT NULL").all().map((r) => r.cover),
+};
+
+function backupTo(file) {
+  return db.backup(file);
+}
+
+module.exports = { init, close, backupTo, api, COVER_RE, AUDIO_EXT };

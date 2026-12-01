@@ -1,0 +1,169 @@
+// Fiche d'un morceau : tablature (style Ultimate Guitar), transposition, capo, défilement, métronome, diagrammes d'accords
+(function (A) {
+  const VC = () => window.VegaChart;
+  const prefs = new Map(); // réglages d'affichage de chaque morceau pendant la session
+  let cleanup = null;
+  A.songCleanup = () => { if (cleanup) cleanup(); cleanup = null; };
+
+  A.views.song = {
+    async render(root) {
+      A.songCleanup();
+      const id = A.state.songId;
+      const song = await A.api("getSong", id);
+      const v = prefs.get(id) || { transpose: song.transpose, capo: song.capo, size: 15, speed: 4, chords: true };
+      prefs.set(id, v);
+      let scrolling = false, raf = null, last = 0, saveTimer = null;
+      const bpm0 = song.bpm || 90;
+
+      const sub = [song.album, song.year].filter(Boolean).join(" · ");
+      const playLabel = song.audio_path ? "▶ Écouter" : song.preview_url ? "▶ Extrait de 30 s" : "";
+      root.innerHTML = `
+        <button class="btn small back" id="back">← Bibliothèque</button>
+        <div class="song-head">
+          <div class="cover">${song.cover ? `<img data-cover="${A.esc(song.cover)}" alt="" />` : `<div class="ph" style="background:hsl(${A.hue(song.artist || song.title)} 28% 24%)">♪</div>`}</div>
+          <div style="flex:1;min-width:0">
+            <h1>${A.esc(song.title)}</h1>
+            <div class="sub" style="font-size:15px">${A.esc(song.artist || "Artiste inconnu")}${sub ? ` <span class="muted">· ${A.esc(sub)}</span>` : ""}</div>
+            <div class="chips">
+              ${song.song_key ? `<span class="mini acc">Tonalité ${A.esc(song.song_key)}</span>` : ""}
+              ${song.capo ? `<span class="mini">Capo case ${song.capo}</span>` : ""}
+              ${song.tuning && song.tuning !== "EADGBE" ? `<span class="mini">Accordage ${A.esc(song.tuning)}</span>` : ""}
+              ${song.bpm ? `<span class="mini">${song.bpm} BPM</span>` : ""}
+              ${song.difficulty ? `<span class="mini">${A.LEVELS[song.difficulty]}</span>` : ""}
+              ${song.tags ? song.tags.split(",").map((t) => `<span class="mini">#${A.esc(t)}</span>`).join("") : ""}
+            </div>
+            <div class="head-actions" style="margin-top:12px">
+              ${playLabel ? `<button class="btn primary" id="play">${playLabel}</button>` : `<button class="btn" id="attach">♪ Associer un fichier audio</button>`}
+              <button class="btn ${song.favorite ? "on" : ""}" id="fav">${song.favorite ? "★ Favori" : "☆ Favori"}</button>
+              <button class="btn" id="edit">Modifier</button>
+              <button class="btn" id="export" ${song.chart ? "" : "disabled"}>Exporter</button>
+              <button class="btn danger" id="del">Supprimer</button>
+            </div>
+          </div>
+        </div>
+        ${song.chart ? `
+        <div class="songbar" role="toolbar" aria-label="Réglages de la tablature">
+          <div class="ctl"><span class="lbl">Transposer</span><button class="btn small" id="tr-down" aria-label="Un demi-ton plus bas">−</button><span class="val" id="tr-val"></span><button class="btn small" id="tr-up" aria-label="Un demi-ton plus haut">+</button><button class="btn small" id="tr0" title="Revenir à l'original">↺</button></div>
+          <label class="ctl"><span class="lbl">Capo</span><select id="capo">${Array.from({ length: 10 }, (_, i) => `<option value="${i}" ${v.capo === i ? "selected" : ""}>${i === 0 ? "Sans" : "Case " + i}</option>`).join("")}</select></label>
+          <div class="ctl"><span class="lbl">Taille</span><button class="btn small" id="sz-down" aria-label="Réduire le texte">A−</button><button class="btn small" id="sz-up" aria-label="Agrandir le texte">A+</button></div>
+          <div class="ctl"><button class="btn small" id="scroll">▶ Défilement</button><input type="range" id="speed" min="1" max="10" value="${v.speed}" aria-label="Vitesse de défilement" /></div>
+          <div class="ctl"><button class="btn small" id="metro">♩ Métronome</button><input type="number" id="bpm" min="20" max="300" value="${bpm0}" aria-label="Tempo en BPM" /><span id="beats">${[0, 1, 2, 3].map((i) => `<span class="beat" data-b="${i}"></span>`).join(" ")}</span></div>
+          <button class="btn small ${v.chords ? "on" : ""}" id="chords-toggle">🎸 Accords</button>
+        </div>
+        <section class="card"><div class="chart" id="chart"></div></section>
+        <section class="card" id="chords-card" ${v.chords ? "" : "hidden"}><div class="card-head"><h2>Accords du morceau</h2><span class="muted" id="chords-note"></span></div><div class="chord-grid" id="chord-grid"></div></section>`
+        : `<section class="card">${A.emptyState("Ce morceau n'a pas encore de tablature. Colle-la depuis un texte copié, importe un fichier, ou récupère les paroles pour y placer les accords toi-même.", "✏️ Ajouter la tablature", "add-chart")}
+            <div style="text-align:center;margin-top:-8px"><button class="btn" id="lyrics-only">📝 Chercher les paroles</button> <button class="btn" id="import-chart">📂 Importer un fichier</button></div></section>`}
+        ${song.notes ? `<section class="card"><div class="card-head"><h2>Notes</h2></div><p style="white-space:pre-wrap;margin:0">${A.esc(song.notes)}</p></section>` : ""}`;
+
+      A.hydrateCovers(root);
+      const $ = (s) => A.$(s, root);
+
+      /* ----- Actions générales ----- */
+      $("#back").onclick = () => A.go("library");
+      $("#edit").onclick = () => A.openSongForm({ song });
+      $("#fav").onclick = async () => { await A.api("setFavorite", id, !song.favorite); A.refresh(); };
+      $("#del").onclick = async () => {
+        if (await A.confirm(`Supprimer « ${song.title} » de ta bibliothèque, avec sa tablature ? Le fichier audio n'est pas touché.`)) {
+          await A.api("deleteSong", id); A.toast("Morceau supprimé"); A.go("library");
+        }
+      };
+      $("#export").onclick = async () => { if (await A.api("exportSong", id)) A.toast("Tablature exportée"); };
+      const play = $("#play");
+      if (play) play.onclick = async () => {
+        try { const kind = await A.player.loadSong(song); if (kind === "preview") A.toast("Extrait de 30 s : associe un fichier audio pour le morceau entier"); }
+        catch (e) { A.toast(A.errMsg(e)); }
+      };
+      const attach = $("#attach");
+      if (attach) attach.onclick = async () => { const p = await A.api("pickAudio"); if (p) { await A.api("updateSong", id, { ...song, audio_path: p }); A.toast("Fichier audio associé"); A.refresh(); } };
+
+      /* ----- Pas de tablature ----- */
+      if (!song.chart) {
+        $("#add-chart").onclick = () => A.openSongForm({ song });
+        $("#import-chart").onclick = async () => {
+          try { const r = await A.api("importChartFile"); if (r) { await A.api("updateSong", id, { ...song, chart: r.text }); A.toast("Tablature importée"); A.refresh(); } } catch (e) { A.toast(A.errMsg(e)); }
+        };
+        $("#lyrics-only").onclick = async (e) => {
+          e.target.disabled = true; e.target.textContent = "Recherche…";
+          try {
+            const r = await A.api("findLyrics", { title: song.title, artist: song.artist, duration_ms: song.duration_ms });
+            if (!r.found) { A.toast("Aucune parole trouvée pour ce morceau."); e.target.disabled = false; e.target.textContent = "📝 Chercher les paroles"; return; }
+            await A.api("updateSong", id, { ...song, chart: "[Paroles]\n" + r.lyrics });
+            A.toast("Paroles ajoutées : modifie le morceau pour placer les accords");
+            A.refresh();
+          } catch (err) { A.toast(A.errMsg(err)); e.target.disabled = false; e.target.textContent = "📝 Chercher les paroles"; }
+        };
+        return;
+      }
+
+      /* ----- Tablature ----- */
+      const chartEl = $("#chart");
+      const shift = () => v.transpose + song.capo - v.capo; // décalage réel des accords affichés
+      const paint = () => {
+        const sh = shift();
+        chartEl.style.fontSize = v.size + "px";
+        chartEl.innerHTML = VC().toHtml(song.chart, { semitones: sh });
+        $("#tr-val").textContent = v.transpose > 0 ? "+" + v.transpose : String(v.transpose);
+        const text = VC().transposeText(song.chart, sh);
+        const list = VC().extractChords(text);
+        $("#chord-grid").innerHTML = list.map((c) => {
+          const shape = VC().chordShape(c.name);
+          return `<div class="cd">${shape ? VC().chordSvg(c.name, shape) : `<div style="height:102px;display:grid;place-items:center"><b>${A.esc(c.name)}</b></div>`}${shape && shape.simplified ? `<div class="note">forme simplifiée</div>` : ""}</div>`;
+        }).join("") || `<span class="muted">Aucun accord détecté.</span>`;
+        $("#chords-note").textContent = `${list.length} accord(s)${v.capo ? " · capo case " + v.capo : ""}`;
+      };
+      const saveTranspose = () => { clearTimeout(saveTimer); saveTimer = setTimeout(() => A.api("setTranspose", id, v.transpose), 300); };
+      paint();
+
+      $("#tr-down").onclick = () => { v.transpose = Math.max(-11, v.transpose - 1); paint(); saveTranspose(); };
+      $("#tr-up").onclick = () => { v.transpose = Math.min(11, v.transpose + 1); paint(); saveTranspose(); };
+      $("#tr0").onclick = () => { v.transpose = 0; v.capo = song.capo; $("#capo").value = String(song.capo > 9 ? 9 : song.capo); paint(); saveTranspose(); };
+      $("#capo").onchange = (e) => { v.capo = Number(e.target.value); paint(); };
+      $("#sz-down").onclick = () => { v.size = Math.max(11, v.size - 1); paint(); };
+      $("#sz-up").onclick = () => { v.size = Math.min(30, v.size + 1); paint(); };
+      $("#chords-toggle").onclick = (e) => { v.chords = !v.chords; $("#chords-card").hidden = !v.chords; e.target.classList.toggle("on", v.chords); };
+
+      // Infobulle : diagramme de l'accord survolé
+      chartEl.addEventListener("mouseover", (e) => {
+        const c = e.target.closest(".chord");
+        if (!c) return;
+        const shape = VC().chordShape(c.dataset.chord);
+        if (shape) A.tooltip.show(`<div class="tt-chord">${VC().chordSvg(c.dataset.chord, shape)}${shape.simplified ? '<div class="sub">forme simplifiée</div>' : ""}</div>`, e);
+      });
+      chartEl.addEventListener("mousemove", (e) => e.target.closest(".chord") && A.tooltip.move(e));
+      chartEl.addEventListener("mouseout", (e) => e.target.closest(".chord") && A.tooltip.hide());
+
+      // Défilement automatique de la tablature
+      const scroller = A.$("main");
+      const step = (t) => {
+        if (!scrolling) return;
+        const dt = last ? (t - last) / 1000 : 0; last = t;
+        const before = scroller.scrollTop;
+        scroller.scrollTop += (6 + v.speed * 6) * dt;
+        if (scroller.scrollTop === before && dt > 0.05) stopScroll(); // fin de page atteinte
+        else raf = requestAnimationFrame(step);
+      };
+      const stopScroll = () => { scrolling = false; cancelAnimationFrame(raf); $("#scroll").textContent = "▶ Défilement"; $("#scroll").classList.remove("on"); };
+      $("#scroll").onclick = () => {
+        if (scrolling) return stopScroll();
+        scrolling = true; last = 0; $("#scroll").textContent = "⏸ Défilement"; $("#scroll").classList.add("on");
+        raf = requestAnimationFrame(step);
+      };
+      $("#speed").oninput = (e) => { v.speed = Number(e.target.value); };
+
+      // Métronome
+      const beats = root.querySelectorAll(".beat");
+      const startMetro = () => {
+        const bpm = Math.max(20, Math.min(300, parseInt($("#bpm").value, 10) || 90));
+        A.metronome.start(bpm, (b) => beats.forEach((el, i) => el.classList.toggle("on", i === b)));
+        $("#metro").classList.add("on");
+      };
+      const stopMetro = () => { A.metronome.stop(); $("#metro").classList.remove("on"); beats.forEach((el) => el.classList.remove("on")); };
+      $("#metro").onclick = () => (A.metronome.running() ? stopMetro() : startMetro());
+      $("#bpm").onchange = () => A.metronome.running() && startMetro();
+
+      cleanup = () => { stopScroll_safe(); A.metronome.stop(); clearTimeout(saveTimer); };
+      function stopScroll_safe() { scrolling = false; cancelAnimationFrame(raf); }
+    },
+  };
+})(window.Vega);

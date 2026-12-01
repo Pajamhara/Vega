@@ -1,0 +1,44 @@
+/* Palette Vega — variante « Vert citron » de la famille Constellation / Astra / Atlas / Zenith / Orion.
+   Même structure (fond très sombre teinté, une seule couleur claire d'accent) ;
+   seule la teinte change (jaune-vert, la lumière vive de l'étoile Vega).
+   Pour ajuster les couleurs, modifie uniquement ce fichier. */
+:root,
+:root[data-theme="dark"] {
+  --bg: #131610;
+  --sidebar: #161a12;
+  --surface: #1a1e15;
+  --surface-2: #232819;
+  --border: #2d3322;
+  --text: #eef2e4;
+  --muted: #99a38a;
+  --accent: #c4e06c;
+  --accent-soft: #272e17;
+  --accent-contrast: #131610;
+  --logo-bg: #1f2713;
+  --money: #c4e06c;
+  --success: #4fb98a;
+  --warning: #e0b062;
+  --danger: #e5736b;
+  --grid: #2d3322;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #f6f8ef;
+  --sidebar: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #eef2e1;
+  --border: #dfe5cc;
+  --text: #1f2615;
+  --muted: #637052;
+  --accent: #6f8f1c;
+  --accent-soft: #edf3d6;
+  --accent-contrast: #ffffff;
+  --logo-bg: #1f2713;
+  --money: #6f8f1c;
+  --success: #2c9468;
+  --warning: #a8761f;
+  --danger: #cc4f47;
+  --grid: #e6ebd5;
+  color-scheme: light;
+}
