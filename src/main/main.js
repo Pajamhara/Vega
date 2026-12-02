@@ -186,6 +186,9 @@ const api = {
   },
 
   checkUpdates: () => updater.check({ isManual: true }),
+  updateDownload: () => updater.download(),
+  updateInstall: () => updater.install(),
+  updateOpenPage: () => updater.openPage(),
 
   // Sauvegarde = un fichier .zip avec la base et les pochettes (les fichiers audio restent où ils sont)
   backup: async () => {
