@@ -10,6 +10,8 @@ const AUDIO_EXT = /\.(mp3|m4a|aac|wav|ogg|oga|opus|flac|webm)$/i;
 function init(file) {
   db = new Database(file);
   db.pragma("foreign_keys = ON");
+  // Tri alphabétique français : insensible à la casse et aux accents (« Été » se range avec les E)
+  db.function("fold", { deterministic: true }, (v) => (v == null ? "" : String(v).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/œ/g, "oe").replace(/æ/g, "ae")));
   migrate();
   return db;
 }
@@ -53,6 +55,23 @@ function migrate() {
       CREATE INDEX idx_songs_artist ON songs(artist COLLATE NOCASE);
     `);
     db.pragma("user_version = 1");
+  }
+  if (version < 2) {
+    db.exec(`
+      CREATE TABLE playlists (
+        id         INTEGER PRIMARY KEY AUTOINCREMENT,
+        name       TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (date('now'))
+      );
+      CREATE TABLE playlist_songs (
+        playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
+        song_id     INTEGER NOT NULL REFERENCES songs(id) ON DELETE CASCADE,
+        position    INTEGER NOT NULL,
+        PRIMARY KEY (playlist_id, song_id)
+      );
+      CREATE INDEX idx_playlist_songs_song ON playlist_songs(song_id);
+    `);
+    db.pragma("user_version = 2");
   }
 }
 
@@ -106,26 +125,33 @@ const LIST_COLS = `id, title, artist, album, year, genre, song_key, capo, tuning
 
 const SORTS = {
   recent: "created_at DESC, id DESC",
-  title: "title COLLATE NOCASE",
-  artist: "artist COLLATE NOCASE, title COLLATE NOCASE",
+  title: "fold(title)",
+  artist: "fold(artist), fold(title)",
   played: "(last_played IS NULL), last_played DESC, id DESC",
-  plays: "plays DESC, title COLLATE NOCASE",
+  plays: "plays DESC, fold(title)",
 };
 
 const rowOut = (r) => ({ ...r, favorite: !!r.favorite, has_audio: !!r.has_audio, has_preview: !!r.has_preview, has_chart: !!r.has_chart });
 
 /* ---------- API ---------- */
 
+function renumber(playlistId) {
+  const ids = db.prepare("SELECT song_id FROM playlist_songs WHERE playlist_id = ? ORDER BY position").all(playlistId).map((r) => r.song_id);
+  const upd = db.prepare("UPDATE playlist_songs SET position = ? WHERE playlist_id = ? AND song_id = ?");
+  ids.forEach((sid, k) => upd.run(k, playlistId, sid));
+}
+
 const api = {
   meta: () => ({ audioExtensions: AUDIO_EXT.source }),
 
-  listSongs: ({ q, tag, status, sort } = {}) => {
+  listSongs: ({ q, tag, status, sort, playlist_id } = {}) => {
     const where = [];
     const p = {};
     if (q && String(q).trim()) {
       p.like = `%${String(q).trim().replace(/[%_]/g, "")}%`;
       where.push("(title LIKE @like OR artist LIKE @like OR album LIKE @like OR tags LIKE @like OR chart LIKE @like)");
     }
+    if (playlist_id) { where.push("id IN (SELECT song_id FROM playlist_songs WHERE playlist_id = @pl)"); p.pl = Number(playlist_id); }
     if (tag) { where.push("(',' || tags || ',') LIKE @tag"); p.tag = `%,${String(tag).toLowerCase()},%`; }
     if (status === "favorites") where.push("favorite = 1");
     else if (status === "withchords") where.push("chord_count > 0");
@@ -140,7 +166,10 @@ const api = {
   getSong: (id) => {
     const s = db.prepare("SELECT * FROM songs WHERE id = ?").get(id);
     need(s, "Morceau introuvable.");
-    return { ...s, favorite: !!s.favorite, chords: Chart.extractChords(s.chart) };
+    const playlists = db
+      .prepare("SELECT p.id, p.name FROM playlists p JOIN playlist_songs ps ON ps.playlist_id = p.id WHERE ps.song_id = ? ORDER BY fold(p.name)")
+      .all(id);
+    return { ...s, favorite: !!s.favorite, chords: Chart.extractChords(s.chart), playlists };
   },
 
   addSong: (data) => {
@@ -204,6 +233,96 @@ const api = {
       recentlyAdded: list("", SORTS.recent, 6),
     };
   },
+
+  /* ----- Association avec les fichiers audio de l'utilisateur ----- */
+  songsWithoutAudio: () => db.prepare("SELECT id, title, artist FROM songs WHERE audio_path IS NULL").all(),
+
+  setAudioPath: (id, p) => {
+    need(AUDIO_EXT.test(String(p)), "Format audio non pris en charge.");
+    return db.prepare("UPDATE songs SET audio_path = ? WHERE id = ?").run(String(p), id).changes;
+  },
+
+  /* ----- Playlists ----- */
+  listPlaylists: () => {
+    const rows = db
+      .prepare(
+        `SELECT p.*, (SELECT COUNT(*) FROM playlist_songs ps WHERE ps.playlist_id = p.id) AS song_count
+         FROM playlists p ORDER BY fold(p.name)`
+      )
+      .all();
+    const covers = db.prepare(
+      `SELECT s.cover FROM playlist_songs ps JOIN songs s ON s.id = ps.song_id
+       WHERE ps.playlist_id = ? AND s.cover IS NOT NULL ORDER BY ps.position LIMIT 4`
+    );
+    return rows.map((r) => ({ ...r, covers: covers.all(r.id).map((c) => c.cover) }));
+  },
+
+  getPlaylist: (id) => {
+    const playlist = db.prepare("SELECT * FROM playlists WHERE id = ?").get(id);
+    need(playlist, "Playlist introuvable.");
+    const songs = db
+      .prepare(`SELECT ${LIST_COLS}, ps.position FROM songs JOIN playlist_songs ps ON ps.song_id = songs.id WHERE ps.playlist_id = ? ORDER BY ps.position`)
+      .all(id)
+      .map(rowOut);
+    return { ...playlist, songs };
+  },
+
+  createPlaylist: (name) => {
+    name = str(name, 60);
+    need(name, "Le nom de la playlist est obligatoire.");
+    need(!db.prepare("SELECT 1 FROM playlists WHERE name = ? COLLATE NOCASE").get(name), "Une playlist porte déjà ce nom.");
+    return db.prepare("INSERT INTO playlists (name) VALUES (?)").run(name).lastInsertRowid;
+  },
+
+  renamePlaylist: (id, name) => {
+    name = str(name, 60);
+    need(name, "Le nom de la playlist est obligatoire.");
+    need(!db.prepare("SELECT 1 FROM playlists WHERE name = ? COLLATE NOCASE AND id != ?").get(name, id), "Une playlist porte déjà ce nom.");
+    return db.prepare("UPDATE playlists SET name = ? WHERE id = ?").run(name, id).changes;
+  },
+
+  deletePlaylist: (id) => db.prepare("DELETE FROM playlists WHERE id = ?").run(id).changes,
+
+  // Ajoute des morceaux en fin de playlist (ceux qui y sont déjà sont ignorés)
+  addToPlaylist: ({ playlist_id, song_ids }) =>
+    db.transaction(() => {
+      need(db.prepare("SELECT 1 FROM playlists WHERE id = ?").get(playlist_id), "Playlist introuvable.");
+      let pos = db.prepare("SELECT COALESCE(MAX(position), -1) AS m FROM playlist_songs WHERE playlist_id = ?").get(playlist_id).m;
+      const ins = db.prepare("INSERT OR IGNORE INTO playlist_songs (playlist_id, song_id, position) SELECT ?, id, ? FROM songs WHERE id = ?");
+      let added = 0;
+      for (const sid of [...new Set((song_ids || []).map(Number))]) added += ins.run(playlist_id, ++pos, sid).changes;
+      return added;
+    })(),
+
+  removeFromPlaylist: ({ playlist_id, song_id }) =>
+    db.transaction(() => {
+      const r = db.prepare("DELETE FROM playlist_songs WHERE playlist_id = ? AND song_id = ?").run(playlist_id, song_id).changes;
+      renumber(playlist_id);
+      return r;
+    })(),
+
+  // Monte (dir = -1) ou descend (dir = 1) un morceau dans la playlist
+  moveInPlaylist: ({ playlist_id, song_id, dir }) =>
+    db.transaction(() => {
+      const ids = db.prepare("SELECT song_id FROM playlist_songs WHERE playlist_id = ? ORDER BY position").all(playlist_id).map((r) => r.song_id);
+      const i = ids.indexOf(song_id), j = i + (dir < 0 ? -1 : 1);
+      if (i < 0 || j < 0 || j >= ids.length) return 0;
+      [ids[i], ids[j]] = [ids[j], ids[i]];
+      const upd = db.prepare("UPDATE playlist_songs SET position = ? WHERE playlist_id = ? AND song_id = ?");
+      ids.forEach((sid, k) => upd.run(k, playlist_id, sid));
+      return 1;
+    })(),
+
+  // Fixe d'un coup les playlists d'un morceau (cases cochées dans la fenêtre « Playlists »)
+  setSongPlaylists: ({ song_id, playlist_ids }) =>
+    db.transaction(() => {
+      const want = new Set((playlist_ids || []).map(Number));
+      const have = db.prepare("SELECT playlist_id FROM playlist_songs WHERE song_id = ?").all(song_id).map((r) => r.playlist_id);
+      for (const pid of have) if (!want.has(pid)) { db.prepare("DELETE FROM playlist_songs WHERE playlist_id = ? AND song_id = ?").run(pid, song_id); renumber(pid); }
+      for (const pid of want) if (!have.includes(pid)) api.addToPlaylist({ playlist_id: pid, song_ids: [song_id] });
+    })(),
+
+  songPlaylistIds: (song_id) => db.prepare("SELECT playlist_id FROM playlist_songs WHERE song_id = ?").all(song_id).map((r) => r.playlist_id),
 
   // Fichiers de pochettes référencés (ménage des fichiers orphelins)
   coverFiles: () => db.prepare("SELECT DISTINCT cover FROM songs WHERE cover IS NOT NULL").all().map((r) => r.cover),

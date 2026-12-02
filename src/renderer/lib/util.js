@@ -1,6 +1,6 @@
 // Utilitaires partagés (espace de noms global : window.Vega)
 window.Vega = {
-  state: { config: { theme: "dark", currency: "EUR" }, view: "dashboard", songId: null, library: { q: "", tag: "", status: "", sort: "recent" }, search: { q: "", results: null, error: "" } },
+  state: { config: { theme: "dark", currency: "EUR" }, view: "dashboard", songId: null, playlistId: null, library: { q: "", tag: "", status: "", sort: "recent", playlist_id: "" }, search: { q: "", results: null, error: "" } },
   views: {},
   charts: {},
 };
@@ -115,7 +115,7 @@ window.Vega = {
   };
 
   /* ----- Fenêtres modales ----- */
-  A.openModal = ({ title, html, onMount, wide = false }) => {
+  A.openModal = ({ title, html, onMount, wide = false, onClose }) => {
     const root = $("#modal-root");
     root.innerHTML = `
       <div class="overlay">
@@ -129,6 +129,7 @@ window.Vega = {
     const close = () => {
       root.innerHTML = "";
       document.removeEventListener("keydown", onKey);
+      if (onClose) onClose();
     };
     const onKey = (e) => e.key === "Escape" && close();
     document.addEventListener("keydown", onKey);
@@ -139,6 +140,14 @@ window.Vega = {
     if (onMount) onMount($(".modal", root), close);
     return close;
   };
+
+  A.info = (title, html) =>
+    new Promise((resolve) =>
+      A.openModal({
+        title, html: `${html}<div class="modal-foot"><button class="btn primary" data-ok>OK</button></div>`,
+        onMount(m, close) { A.$("[data-ok]", m).onclick = close; }, onClose: resolve,
+      })
+    );
 
   A.confirm = (message, okLabel = "Supprimer") =>
     new Promise((resolve) => {

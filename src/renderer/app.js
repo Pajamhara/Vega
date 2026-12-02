@@ -3,6 +3,7 @@
   const NAV = [
     ["dashboard", "🏠", "Accueil"],
     ["library", "🎸", "Bibliothèque"],
+    ["playlists", "🎵", "Playlists"],
     ["search", "🔎", "Rechercher"],
   ];
 
@@ -23,6 +24,7 @@
 
   A.go = (view) => {
     A.state.view = view;
+    if (view !== "playlists") A.state.playlistId = null;
     A.refresh();
   };
 

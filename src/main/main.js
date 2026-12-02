@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, Tray, nativeImage, nativeTheme, net } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, Menu, Tray, nativeImage, nativeTheme, net, shell } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -9,6 +9,7 @@ const config = require("./config");
 const db = require("./db");
 const updater = require("./updater");
 const online = require("./online");
+const musicscan = require("./musicscan");
 
 let win = null;
 let tray = null;
@@ -108,6 +109,27 @@ const api = {
 
   // Paroles (LRCLIB, base communautaire)
   findLyrics: (args) => online.findLyrics(fetchJson, args || {}),
+
+  // Relie automatiquement les morceaux sans audio aux fichiers d'un dossier de musique de l'utilisateur
+  linkMusicFolder: async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(win, {
+      title: "Choisir le dossier qui contient ta musique",
+      properties: ["openDirectory"],
+    });
+    if (canceled || !filePaths[0]) return null;
+    const files = musicscan.scanFolder(filePaths[0]);
+    const { matches, unmatched } = musicscan.matchSongs(db.api.songsWithoutAudio(), files);
+    for (const m of matches) db.api.setAudioPath(m.id, m.path);
+    return { folder: filePaths[0], scanned: files.length, linked: matches.length, missing: unmatched.length };
+  },
+
+  // Ouvre une recherche du morceau sur un service d'écoute en ligne (dans le navigateur)
+  openListen: ({ service, title, artist }) => {
+    const q = encodeURIComponent([artist, title].filter(Boolean).join(" "));
+    const urls = { youtube: `https://www.youtube.com/results?search_query=${q}`, spotify: `https://open.spotify.com/search/${q}` };
+    if (!urls[service]) throw new Error("Service inconnu.");
+    return shell.openExternal(urls[service]);
+  },
 
   getCover: (file) => {
     if (!db.COVER_RE.test(String(file))) return null;

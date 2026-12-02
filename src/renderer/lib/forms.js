@@ -127,4 +127,86 @@
       },
     });
   };
+
+  /* ================= Playlists ================= */
+
+  // Demande un nom (création ou renommage) ; renvoie le nom saisi, ou null si annulé
+  A.promptName = ({ title, value = "", ok = "Enregistrer" }) =>
+    new Promise((resolve) => {
+      let done = false;
+      const finish = (v) => { if (!done) { done = true; resolve(v); } };
+      A.openModal({
+        title,
+        html: `<form novalidate><label class="field"><span>Nom de la playlist</span><input type="text" name="name" maxlength="60" value="${esc(value)}" /></label>
+          <div class="form-error" role="alert"></div>
+          <div class="modal-foot"><button type="button" class="btn" data-cancel>Annuler</button><button class="btn primary">${esc(ok)}</button></div></form>`,
+        onClose: () => finish(null),
+        onMount(modal, close) {
+          const f = A.$("form", modal);
+          A.$("[data-cancel]", modal).onclick = close;
+          f.onsubmit = (e) => {
+            e.preventDefault();
+            const v = f.elements.name.value.trim();
+            if (!v) return (A.$(".form-error", modal).textContent = "Saisis un nom.");
+            finish(v); close();
+          };
+        },
+      });
+    });
+
+  // Cocher les playlists qui contiennent un morceau (et en créer une au passage)
+  A.openPlaylistPicker = async (songId) => {
+    const [lists, current] = await Promise.all([A.api("listPlaylists"), A.api("songPlaylistIds", songId)]);
+    A.openModal({
+      title: "Ajouter à une playlist",
+      html: `<form novalidate>
+        ${lists.length ? `<div class="pick-list">${lists.map((p) => `<label class="pick"><input type="checkbox" name="pl" value="${p.id}" ${current.includes(p.id) ? "checked" : ""} /> <span>${esc(p.name)}</span> <span class="muted">${p.song_count} morceau${p.song_count > 1 ? "x" : ""}</span></label>`).join("")}</div>` : `<p class="muted">Tu n'as pas encore de playlist.</p>`}
+        <label class="field" style="margin-top:12px"><span>Nouvelle playlist (facultatif)</span><input type="text" name="newname" maxlength="60" placeholder="Ex. : À apprendre, Soirée feu de camp…" /></label>
+        <div class="form-error" role="alert"></div>
+        <div class="modal-foot"><button type="button" class="btn" data-cancel>Annuler</button><button class="btn primary">Enregistrer</button></div></form>`,
+      onMount(modal, close) {
+        const f = A.$("form", modal);
+        A.$("[data-cancel]", modal).onclick = close;
+        f.onsubmit = async (e) => {
+          e.preventDefault();
+          try {
+            const ids = [...f.querySelectorAll("[name=pl]:checked")].map((c) => Number(c.value));
+            const name = f.elements.newname.value.trim();
+            if (name) ids.push(await A.api("createPlaylist", name));
+            await A.api("setSongPlaylists", { song_id: songId, playlist_ids: ids });
+            close(); A.toast("Playlists mises à jour"); A.refresh();
+          } catch (err) { A.$(".form-error", modal).textContent = A.errMsg(err); }
+        };
+      },
+    });
+  };
+
+  // Ajouter plusieurs morceaux de la bibliothèque à une playlist
+  A.openAddSongsModal = async (playlistId) => {
+    const [pl, all] = await Promise.all([A.api("getPlaylist", playlistId), A.api("listSongs", { sort: "title" })]);
+    const inList = new Set(pl.songs.map((s) => s.id));
+    const rows = all.filter((s) => !inList.has(s.id));
+    A.openModal({
+      title: `Ajouter à « ${pl.name} »`,
+      html: `<form novalidate>
+        ${rows.length ? `<input type="search" id="filter" placeholder="Filtrer les morceaux…" style="margin-bottom:10px" />
+          <div class="pick-list" id="songs">${rows.map((s) => `<label class="pick" data-t="${esc((s.title + " " + s.artist).toLowerCase())}"><input type="checkbox" name="song" value="${s.id}" /> <span>${esc(s.title)}</span> <span class="muted">${esc(s.artist)}</span></label>`).join("")}</div>`
+          : `<p class="muted">Tous les morceaux de ta bibliothèque sont déjà dans cette playlist.</p>`}
+        <div class="form-error" role="alert"></div>
+        <div class="modal-foot"><button type="button" class="btn" data-cancel>Annuler</button>${rows.length ? `<button class="btn primary" id="ok">Ajouter</button>` : ""}</div></form>`,
+      onMount(modal, close) {
+        const f = A.$("form", modal);
+        A.$("[data-cancel]", modal).onclick = close;
+        const filter = A.$("#filter", modal);
+        if (filter) filter.oninput = () => modal.querySelectorAll(".pick").forEach((l) => (l.hidden = !l.dataset.t.includes(filter.value.trim().toLowerCase())));
+        f.onsubmit = async (e) => {
+          e.preventDefault();
+          const ids = [...f.querySelectorAll("[name=song]:checked")].map((c) => Number(c.value));
+          if (!ids.length) return (A.$(".form-error", modal).textContent = "Coche au moins un morceau.");
+          try { const n = await A.api("addToPlaylist", { playlist_id: playlistId, song_ids: ids }); close(); A.toast(`${n} morceau${n > 1 ? "x" : ""} ajouté${n > 1 ? "s" : ""}`); A.refresh(); }
+          catch (err) { A.$(".form-error", modal).textContent = A.errMsg(err); }
+        };
+      },
+    });
+  };
 })(window.Vega);

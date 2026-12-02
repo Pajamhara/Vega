@@ -12,7 +12,7 @@
       const song = await A.api("getSong", id);
       const v = prefs.get(id) || { transpose: song.transpose, capo: song.capo, size: 15, speed: 4, chords: true };
       prefs.set(id, v);
-      let scrolling = false, raf = null, last = 0, saveTimer = null;
+      let mode = null, pos = 0, raf = null, last = 0, saveTimer = null; // mode : null | "speed" | "follow"
       const bpm0 = song.bpm || 90;
 
       const sub = [song.album, song.year].filter(Boolean).join(" · ");
@@ -31,14 +31,19 @@
               ${song.bpm ? `<span class="mini">${song.bpm} BPM</span>` : ""}
               ${song.difficulty ? `<span class="mini">${A.LEVELS[song.difficulty]}</span>` : ""}
               ${song.tags ? song.tags.split(",").map((t) => `<span class="mini">#${A.esc(t)}</span>`).join("") : ""}
+              ${song.playlists.map((p) => `<button class="pl-chip" data-pl="${p.id}">🎵 ${A.esc(p.name)}</button>`).join("")}
             </div>
             <div class="head-actions" style="margin-top:12px">
               ${playLabel ? `<button class="btn primary" id="play">${playLabel}</button>` : `<button class="btn" id="attach">♪ Associer un fichier audio</button>`}
               <button class="btn ${song.favorite ? "on" : ""}" id="fav">${song.favorite ? "★ Favori" : "☆ Favori"}</button>
+              <button class="btn" id="playlist">🎵 Playlists</button>
+              <button class="btn" id="yt" title="Ouvrir la recherche sur YouTube dans ton navigateur">YouTube ↗</button>
+              <button class="btn" id="sp" title="Ouvrir la recherche sur Spotify dans ton navigateur">Spotify ↗</button>
               <button class="btn" id="edit">Modifier</button>
               <button class="btn" id="export" ${song.chart ? "" : "disabled"}>Exporter</button>
               <button class="btn danger" id="del">Supprimer</button>
             </div>
+            ${song.audio_path ? "" : `<div class="hint" style="margin-top:8px">Pas encore de fichier audio ? Associe tout ton dossier de musique d'un coup depuis la Bibliothèque (« 🎵 Associer ma musique »).</div>`}
           </div>
         </div>
         ${song.chart ? `
@@ -46,11 +51,11 @@
           <div class="ctl"><span class="lbl">Transposer</span><button class="btn small" id="tr-down" aria-label="Un demi-ton plus bas">−</button><span class="val" id="tr-val"></span><button class="btn small" id="tr-up" aria-label="Un demi-ton plus haut">+</button><button class="btn small" id="tr0" title="Revenir à l'original">↺</button></div>
           <label class="ctl"><span class="lbl">Capo</span><select id="capo">${Array.from({ length: 10 }, (_, i) => `<option value="${i}" ${v.capo === i ? "selected" : ""}>${i === 0 ? "Sans" : "Case " + i}</option>`).join("")}</select></label>
           <div class="ctl"><span class="lbl">Taille</span><button class="btn small" id="sz-down" aria-label="Réduire le texte">A−</button><button class="btn small" id="sz-up" aria-label="Agrandir le texte">A+</button></div>
-          <div class="ctl"><button class="btn small" id="scroll">▶ Défilement</button><input type="range" id="speed" min="1" max="10" value="${v.speed}" aria-label="Vitesse de défilement" /></div>
+          <div class="ctl"><button class="btn small" id="scroll">▶ Défilement</button><input type="range" id="speed" min="1" max="10" value="${v.speed}" aria-label="Vitesse de défilement" /><button class="btn small" id="follow" title="La tablature avance au rythme de la musique en cours de lecture">🎧 Suivre l'audio</button></div>
           <div class="ctl"><button class="btn small" id="metro">♩ Métronome</button><input type="number" id="bpm" min="20" max="300" value="${bpm0}" aria-label="Tempo en BPM" /><span id="beats">${[0, 1, 2, 3].map((i) => `<span class="beat" data-b="${i}"></span>`).join(" ")}</span></div>
           <button class="btn small ${v.chords ? "on" : ""}" id="chords-toggle">🎸 Accords</button>
         </div>
-        <section class="card"><div class="chart" id="chart"></div></section>
+        <section class="card" id="chart-card"><div class="chart" id="chart"></div></section>
         <section class="card" id="chords-card" ${v.chords ? "" : "hidden"}><div class="card-head"><h2>Accords du morceau</h2><span class="muted" id="chords-note"></span></div><div class="chord-grid" id="chord-grid"></div></section>`
         : `<section class="card">${A.emptyState("Ce morceau n'a pas encore de tablature. Colle-la depuis un texte copié, importe un fichier, ou récupère les paroles pour y placer les accords toi-même.", "✏️ Ajouter la tablature", "add-chart")}
             <div style="text-align:center;margin-top:-8px"><button class="btn" id="lyrics-only">📝 Chercher les paroles</button> <button class="btn" id="import-chart">📂 Importer un fichier</button></div></section>`}
@@ -62,6 +67,11 @@
       /* ----- Actions générales ----- */
       $("#back").onclick = () => A.go("library");
       $("#edit").onclick = () => A.openSongForm({ song });
+      $("#playlist").onclick = () => A.openPlaylistPicker(id);
+      root.querySelectorAll("[data-pl]").forEach((b) => (b.onclick = () => { A.state.playlistId = Number(b.dataset.pl); A.state.view = "playlists"; A.refresh(); }));
+      const listen = (service) => () => A.api("openListen", { service, title: song.title, artist: song.artist }).catch((e) => A.toast(A.errMsg(e)));
+      $("#yt").onclick = listen("youtube");
+      $("#sp").onclick = listen("spotify");
       $("#fav").onclick = async () => { await A.api("setFavorite", id, !song.favorite); A.refresh(); };
       $("#del").onclick = async () => {
         if (await A.confirm(`Supprimer « ${song.title} » de ta bibliothèque, avec sa tablature ? Le fichier audio n'est pas touché.`)) {
@@ -133,21 +143,43 @@
       chartEl.addEventListener("mousemove", (e) => e.target.closest(".chord") && A.tooltip.move(e));
       chartEl.addEventListener("mouseout", (e) => e.target.closest(".chord") && A.tooltip.hide());
 
-      // Défilement automatique de la tablature
+      // Défilement automatique. La position exacte est gardée en mémoire : le navigateur arrondit scrollTop à
+      // l'entier, donc ajouter 0,5 px par image ne ferait jamais avancer la page.
       const scroller = A.$("main");
-      const step = (t) => {
-        if (!scrolling) return;
-        const dt = last ? (t - last) / 1000 : 0; last = t;
-        const before = scroller.scrollTop;
-        scroller.scrollTop += (6 + v.speed * 6) * dt;
-        if (scroller.scrollTop === before && dt > 0.05) stopScroll(); // fin de page atteinte
-        else raf = requestAnimationFrame(step);
+      const btnScroll = $("#scroll"), btnFollow = $("#follow");
+      const stopLoop = () => { mode = null; cancelAnimationFrame(raf); raf = null; };
+      const refreshButtons = () => {
+        btnScroll.textContent = mode === "speed" ? "⏸ Défilement" : "▶ Défilement";
+        btnScroll.classList.toggle("on", mode === "speed");
+        btnFollow.classList.toggle("on", mode === "follow");
       };
-      const stopScroll = () => { scrolling = false; cancelAnimationFrame(raf); $("#scroll").textContent = "▶ Défilement"; $("#scroll").classList.remove("on"); };
-      $("#scroll").onclick = () => {
-        if (scrolling) return stopScroll();
-        scrolling = true; last = 0; $("#scroll").textContent = "⏸ Défilement"; $("#scroll").classList.add("on");
-        raf = requestAnimationFrame(step);
+      const loop = (t) => {
+        if (!mode) return;
+        const dt = last ? Math.min(0.1, (t - last) / 1000) : 0; last = t;
+        if (Math.abs(scroller.scrollTop - pos) > 2) {                   // la page a été déplacée à la main
+          if (mode === "follow") { stopLoop(); refreshButtons(); A.toast("Suivi de l'audio désactivé"); return; }
+          pos = scroller.scrollTop;
+        }
+        if (mode === "speed") pos += (6 + v.speed * 6) * dt;           // pixels par seconde
+        else {
+          const p = A.player.progress();
+          if (p && p.id === id && p.duration) {
+            const top = $("#chart-card").getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 90;
+            const start = Math.max(0, top), end = Math.max(start, scroller.scrollHeight - scroller.clientHeight);
+            pos = start + (p.time / p.duration) * (end - start);        // avancement de la page = avancement du morceau
+          }
+        }
+        scroller.scrollTop = pos;
+        if (mode === "speed" && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1) { stopLoop(); refreshButtons(); return; } // bas de page
+        raf = requestAnimationFrame(loop);
+      };
+      const begin = (m) => { stopLoop(); mode = m; last = 0; pos = scroller.scrollTop; refreshButtons(); raf = requestAnimationFrame(loop); };
+      btnScroll.onclick = () => { if (mode === "speed") { stopLoop(); refreshButtons(); } else begin("speed"); };
+      btnFollow.onclick = () => {
+        if (mode === "follow") { stopLoop(); refreshButtons(); return; }
+        const p = A.player.progress();
+        if (!p || p.id !== id) return A.toast("Lance d'abord la lecture du morceau (▶ Écouter), puis active le suivi.");
+        begin("follow");
       };
       $("#speed").oninput = (e) => { v.speed = Number(e.target.value); };
 
@@ -162,8 +194,7 @@
       $("#metro").onclick = () => (A.metronome.running() ? stopMetro() : startMetro());
       $("#bpm").onchange = () => A.metronome.running() && startMetro();
 
-      cleanup = () => { stopScroll_safe(); A.metronome.stop(); clearTimeout(saveTimer); };
-      function stopScroll_safe() { scrolling = false; cancelAnimationFrame(raf); }
+      cleanup = () => { stopLoop(); A.metronome.stop(); clearTimeout(saveTimer); };
     },
   };
 })(window.Vega);
