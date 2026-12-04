@@ -209,4 +209,96 @@
       },
     });
   };
+
+  /* ================= Vidéo YouTube ================= */
+
+  // Réglage de la recherche automatique : clé gratuite de l'API YouTube (elle reste dans l'application)
+  A.openYoutubeKeyForm = (onDone) => {
+    A.openModal({
+      title: "Recherche automatique des vidéos",
+      html: `<form novalidate>
+        <p>Avec une <b>clé gratuite</b> de l'API YouTube, Vega trouve tout seul la vidéo de chaque morceau et te propose les résultats. Sans clé, tu peux coller le lien de la vidéo.</p>
+        <ol class="steps">
+          <li>Ouvre la <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">console Google Cloud</a> et crée un projet (gratuit).</li>
+          <li>Active l'API <b>YouTube Data API v3</b>.</li>
+          <li>Crée une <b>clé API</b> (menu « Identifiants ») et colle-la ci-dessous.</li>
+        </ol>
+        <label class="field"><span>Clé API YouTube</span><input type="password" name="key" autocomplete="off" spellcheck="false" placeholder="${A.state.config.hasYoutubeKey ? "Une clé est déjà enregistrée" : "AIza…"}" /></label>
+        <div class="hint">Le quota gratuit permet environ 100 recherches par jour. La clé est enregistrée sur ton ordinateur uniquement.</div>
+        <div class="form-error" role="alert"></div>
+        <div class="modal-foot">
+          ${A.state.config.hasYoutubeKey ? `<button type="button" class="btn danger" data-remove style="margin-right:auto">Supprimer la clé</button>` : ""}
+          <button type="button" class="btn" data-cancel>Annuler</button><button class="btn primary">Enregistrer</button>
+        </div></form>`,
+      onMount(modal, close) {
+        const f = A.$("form", modal), err = A.$(".form-error", modal);
+        A.$("[data-cancel]", modal).onclick = close;
+        const save = async (key) => {
+          try {
+            await A.api("setYoutubeKey", key);
+            A.state.config = await A.api("getConfig");
+            close();
+            A.toast(key ? "Clé enregistrée" : "Clé supprimée");
+            if (onDone) onDone();
+          } catch (e) { err.textContent = A.errMsg(e); }
+        };
+        f.onsubmit = (e) => { e.preventDefault(); if (!f.elements.key.value.trim()) return (err.textContent = "Colle ta clé API."); save(f.elements.key.value); };
+        const rm = A.$("[data-remove]", modal); if (rm) rm.onclick = () => save("");
+      },
+    });
+  };
+
+  // Choisir la vidéo d'un morceau : résultats de recherche (avec clé) ou lien collé
+  A.openVideoFinder = (song) => {
+    A.openModal({
+      title: `Vidéo de « ${song.title} »`,
+      wide: true,
+      html: `<div id="auto" style="margin-bottom:14px"></div>
+        <form novalidate>
+          <label class="field"><span>Coller un lien YouTube</span><input type="text" name="link" placeholder="https://www.youtube.com/watch?v=…" /></label>
+          <div class="hint">Astuce : « Chercher sur YouTube ↗ » ouvre la recherche dans ton navigateur. Copie l'adresse de la bonne vidéo, puis colle-la ici.</div>
+          <div class="form-error" role="alert"></div>
+          <div class="modal-foot"><button type="button" class="btn" id="ext" style="margin-right:auto">Chercher sur YouTube ↗</button>
+            <button type="button" class="btn" data-cancel>Annuler</button><button class="btn primary">Utiliser ce lien</button></div>
+        </form>`,
+      onMount(modal, close) {
+        const f = A.$("form", modal), err = A.$(".form-error", modal), auto = A.$("#auto", modal);
+        A.$("[data-cancel]", modal).onclick = close;
+        A.$("#ext", modal).onclick = () => A.api("openListen", { service: "youtube", title: song.title, artist: song.artist }).catch((e) => (err.textContent = A.errMsg(e)));
+        const choose = async (video) => {
+          try { await A.api("setYoutube", { id: song.id, video }); close(); A.toast("Vidéo associée au morceau"); A.refresh(); }
+          catch (e) { err.textContent = A.errMsg(e); }
+        };
+        f.onsubmit = (e) => {
+          e.preventDefault();
+          const link = f.elements.link.value.trim();
+          if (!link) return (err.textContent = "Colle l'adresse d'une vidéo YouTube.");
+          if (!window.VegaYoutube.extractId(link)) return (err.textContent = "Ce lien n'est pas une adresse de vidéo YouTube.");
+          choose(link);
+        };
+
+        const noKey = () => {
+          auto.innerHTML = `<div class="subbox" style="margin:0"><b>Recherche automatique</b><div class="hint" style="margin:4px 0 10px">Avec une clé gratuite de l'API YouTube, Vega trouve la vidéo pour toi.</div><button type="button" class="btn small" id="cfg">Configurer</button></div>`;
+          A.$("#cfg", modal).onclick = () => { close(); A.openYoutubeKeyForm(() => A.openVideoFinder(song)); };
+        };
+        if (!A.state.config.hasYoutubeKey) return noKey();
+        auto.innerHTML = `<div class="muted">Recherche de la vidéo…</div>`;
+        A.api("searchYoutube", { title: song.title, artist: song.artist }).then((rows) => {
+          if (!modal.isConnected) return;
+          if (!rows.length) { auto.innerHTML = `<div class="muted">Aucune vidéo lisible dans Vega n'a été trouvée : colle un lien ci-dessous.</div>`; return; }
+          auto.innerHTML = `<div class="muted" style="margin-bottom:6px">Choisis la bonne vidéo :</div>` + rows.map((r, i) => `<div class="vid-result" data-i="${i}">
+            ${r.thumb ? `<img src="${esc(r.thumb)}" alt="" />` : `<div class="th"></div>`}
+            <div style="min-width:0"><div class="t">${esc(r.title)}</div><div class="sub">${esc(r.channel)}</div></div>
+            <button type="button" class="btn small primary" data-pick>Choisir</button></div>`).join("") +
+            `<div class="hint" style="margin-top:6px"><button type="button" class="pl-chip" id="cfg2">Réglages de la recherche</button></div>`;
+          auto.querySelectorAll(".vid-result").forEach((row) => (A.$("[data-pick]", row).onclick = () => choose(rows[Number(row.dataset.i)].id)));
+          A.$("#cfg2", modal).onclick = () => { close(); A.openYoutubeKeyForm(() => A.openVideoFinder(song)); };
+        }).catch((e) => {
+          if (!modal.isConnected) return;
+          auto.innerHTML = `<div class="warn">${esc(A.errMsg(e))}</div><button type="button" class="btn small" id="cfg3">Réglages de la recherche</button>`;
+          A.$("#cfg3", modal).onclick = () => { close(); A.openYoutubeKeyForm(() => A.openVideoFinder(song)); };
+        });
+      },
+    });
+  };
 })(window.Vega);

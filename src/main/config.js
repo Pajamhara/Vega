@@ -9,6 +9,7 @@ const DEFAULTS = {
   windowHeight: 800,
   // Sous Linux (GNOME notamment) la zone de notification peut être absente : désactivé par défaut
   closeToTray: process.platform !== "linux",
+  youtubeApiKey: "",
   trayHintShown: false,
 };
 
@@ -21,6 +22,10 @@ function sanitize(patch) {
   if (typeof patch.currency === "string" && /^[A-Z]{3}$/.test(patch.currency)) out.currency = patch.currency;
   for (const k of ["windowWidth", "windowHeight"]) {
     if (Number.isFinite(patch[k]) && patch[k] >= 400) out[k] = Math.round(patch[k]);
+  }
+  if (typeof patch.youtubeApiKey === "string") {
+    const k = patch.youtubeApiKey.trim();
+    if (k === "" || /^[A-Za-z0-9_-]{20,80}$/.test(k)) out.youtubeApiKey = k;
   }
   for (const k of ["closeToTray", "trayHintShown"]) {
     if (typeof patch[k] === "boolean") out[k] = patch[k];

@@ -3,7 +3,7 @@
   const VC = () => window.VegaChart;
   const prefs = new Map(); // réglages d'affichage de chaque morceau pendant la session
   let cleanup = null;
-  A.songCleanup = () => { if (cleanup) cleanup(); cleanup = null; };
+  A.songCleanup = () => { if (cleanup) cleanup(); cleanup = null; if (A.video) A.video.destroy(); };
 
   A.views.song = {
     async render(root) {
@@ -16,6 +16,13 @@
       const bpm0 = song.bpm || 90;
 
       const sub = [song.album, song.year].filter(Boolean).join(" · ");
+      const speeds = [0.5, 0.75, 1, 1.25, 1.5];
+      const videoCard = song.youtube_id ? `<section class="card" id="video-card">
+        <div class="card-head"><h2>Vidéo</h2><div class="head-actions">
+          <label class="ctl"><span class="lbl">Vitesse</span><select id="vspeed" aria-label="Vitesse de la vidéo">${speeds.map((x) => `<option value="${x}" ${x === 1 ? "selected" : ""}>${x} ×</option>`).join("")}</select></label>
+          <button class="btn small" id="vchange">Changer</button><button class="btn small" id="vwindow" title="Ouvrir dans une fenêtre de Vega">Fenêtre</button><button class="btn small danger" id="vremove">Retirer</button></div></div>
+        <div class="video-box" id="video-box"><img src="https://i.ytimg.com/vi/${A.esc(song.youtube_id)}/hqdefault.jpg" alt="" /><button class="playbtn" id="vplay" aria-label="Lancer la vidéo">▶</button></div>
+        <div class="warn" id="video-msg" hidden></div></section>` : "";
       const playLabel = song.audio_path ? "▶ Écouter" : song.preview_url ? "▶ Extrait de 30 s" : "";
       root.innerHTML = `
         <button class="btn small back" id="back">← Bibliothèque</button>
@@ -37,7 +44,7 @@
               ${playLabel ? `<button class="btn primary" id="play">${playLabel}</button>` : `<button class="btn" id="attach">♪ Associer un fichier audio</button>`}
               <button class="btn ${song.favorite ? "on" : ""}" id="fav">${song.favorite ? "★ Favori" : "☆ Favori"}</button>
               <button class="btn" id="playlist">🎵 Playlists</button>
-              <button class="btn" id="yt" title="Ouvrir la recherche sur YouTube dans ton navigateur">YouTube ↗</button>
+              <button class="btn" id="video-open" title="Voir la vidéo du morceau dans Vega">▶ Vidéo YouTube</button>
               <button class="btn" id="sp" title="Ouvrir la recherche sur Spotify dans ton navigateur">Spotify ↗</button>
               <button class="btn" id="edit">Modifier</button>
               <button class="btn" id="export" ${song.chart ? "" : "disabled"}>Exporter</button>
@@ -46,12 +53,13 @@
             ${song.audio_path ? "" : `<div class="hint" style="margin-top:8px">Pas encore de fichier audio ? Associe tout ton dossier de musique d'un coup depuis la Bibliothèque (« 🎵 Associer ma musique »).</div>`}
           </div>
         </div>
+        ${videoCard}
         ${song.chart ? `
         <div class="songbar" role="toolbar" aria-label="Réglages de la tablature">
           <div class="ctl"><span class="lbl">Transposer</span><button class="btn small" id="tr-down" aria-label="Un demi-ton plus bas">−</button><span class="val" id="tr-val"></span><button class="btn small" id="tr-up" aria-label="Un demi-ton plus haut">+</button><button class="btn small" id="tr0" title="Revenir à l'original">↺</button></div>
           <label class="ctl"><span class="lbl">Capo</span><select id="capo">${Array.from({ length: 10 }, (_, i) => `<option value="${i}" ${v.capo === i ? "selected" : ""}>${i === 0 ? "Sans" : "Case " + i}</option>`).join("")}</select></label>
           <div class="ctl"><span class="lbl">Taille</span><button class="btn small" id="sz-down" aria-label="Réduire le texte">A−</button><button class="btn small" id="sz-up" aria-label="Agrandir le texte">A+</button></div>
-          <div class="ctl"><button class="btn small" id="scroll">▶ Défilement</button><input type="range" id="speed" min="1" max="10" value="${v.speed}" aria-label="Vitesse de défilement" /><button class="btn small" id="follow" title="La tablature avance au rythme de la musique en cours de lecture">🎧 Suivre l'audio</button></div>
+          <div class="ctl"><button class="btn small" id="scroll">▶ Défilement</button><input type="range" id="speed" min="1" max="10" value="${v.speed}" aria-label="Vitesse de défilement" /><button class="btn small" id="follow" title="La tablature avance au rythme de la musique ou de la vidéo en cours de lecture">🎧 Suivre la musique</button></div>
           <div class="ctl"><button class="btn small" id="metro">♩ Métronome</button><input type="number" id="bpm" min="20" max="300" value="${bpm0}" aria-label="Tempo en BPM" /><span id="beats">${[0, 1, 2, 3].map((i) => `<span class="beat" data-b="${i}"></span>`).join(" ")}</span></div>
           <button class="btn small ${v.chords ? "on" : ""}" id="chords-toggle">🎸 Accords</button>
         </div>
@@ -70,7 +78,26 @@
       $("#playlist").onclick = () => A.openPlaylistPicker(id);
       root.querySelectorAll("[data-pl]").forEach((b) => (b.onclick = () => { A.state.playlistId = Number(b.dataset.pl); A.state.view = "playlists"; A.refresh(); }));
       const listen = (service) => () => A.api("openListen", { service, title: song.title, artist: song.artist }).catch((e) => A.toast(A.errMsg(e)));
-      $("#yt").onclick = listen("youtube");
+      const openWin = () => A.api("openVideoWindow", song.youtube_id).catch((e) => A.toast(A.errMsg(e)));
+      const startVideo = () => {
+        const msg = $("#video-msg"); msg.hidden = true;
+        A.video.mount($("#video-box"), {
+          id: song.youtube_id, songId: id, autoplay: true, rate: Number($("#vspeed").value),
+          onError: (code, text) => { msg.hidden = false; msg.innerHTML = `<span>${A.esc(text)}</span><button class="btn small" id="vwin2">Ouvrir dans une fenêtre Vega</button>`; $("#vwin2").onclick = openWin; },
+        });
+      };
+      $("#video-open").onclick = () => {
+        if (!song.youtube_id) return A.openVideoFinder(song);
+        $("#video-card").scrollIntoView({ behavior: "smooth", block: "center" });
+        if (!A.video.active()) startVideo();
+      };
+      if (song.youtube_id) {
+        $("#vplay").onclick = startVideo;
+        $("#vspeed").onchange = (e) => A.video.setRate(Number(e.target.value));
+        $("#vchange").onclick = () => A.openVideoFinder(song);
+        $("#vwindow").onclick = openWin;
+        $("#vremove").onclick = async () => { await A.api("setYoutube", { id, video: null }); A.toast("Vidéo retirée du morceau"); A.refresh(); };
+      }
       $("#sp").onclick = listen("spotify");
       $("#fav").onclick = async () => { await A.api("setFavorite", id, !song.favorite); A.refresh(); };
       $("#del").onclick = async () => {
@@ -162,8 +189,8 @@
         }
         if (mode === "speed") pos += (6 + v.speed * 6) * dt;           // pixels par seconde
         else {
-          const p = A.player.progress();
-          if (p && p.id === id && p.duration) {
+          const p = A.mediaProgress(id);
+          if (p && p.duration > 0) {
             const top = $("#chart-card").getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 90;
             const start = Math.max(0, top), end = Math.max(start, scroller.scrollHeight - scroller.clientHeight);
             pos = start + (p.time / p.duration) * (end - start);        // avancement de la page = avancement du morceau
@@ -177,8 +204,7 @@
       btnScroll.onclick = () => { if (mode === "speed") { stopLoop(); refreshButtons(); } else begin("speed"); };
       btnFollow.onclick = () => {
         if (mode === "follow") { stopLoop(); refreshButtons(); return; }
-        const p = A.player.progress();
-        if (!p || p.id !== id) return A.toast("Lance d'abord la lecture du morceau (▶ Écouter), puis active le suivi.");
+        if (!A.mediaProgress(id)) return A.toast("Lance d'abord la lecture (▶ Écouter ou la vidéo), puis active le suivi.");
         begin("follow");
       };
       $("#speed").oninput = (e) => { v.speed = Number(e.target.value); };

@@ -1,6 +1,7 @@
 // Base SQLite de Vega : bibliothèque de morceaux avec leurs tablatures (accords + paroles)
 const Database = require("better-sqlite3");
 const Chart = require("../shared/chart.js");
+const Youtube = require("../shared/youtube.js");
 
 let db = null;
 
@@ -73,6 +74,10 @@ function migrate() {
     `);
     db.pragma("user_version = 2");
   }
+  if (version < 3) {
+    db.exec("ALTER TABLE songs ADD COLUMN youtube_id TEXT");
+    db.pragma("user_version = 3");
+  }
 }
 
 /* ---------- Utilitaires ---------- */
@@ -117,11 +122,12 @@ function cleanSong(d) {
     preview_url: /^https:\/\//.test(d.preview_url || "") ? String(d.preview_url).slice(0, 400) : "",
     duration_ms: intOrNull(d.duration_ms, 1000, 7200000),
     source_id: d.source_id ? str(d.source_id, 40) : null,
+    youtube_id: Youtube.extractId(d.youtube_id),
   };
 }
 
 const LIST_COLS = `id, title, artist, album, year, genre, song_key, capo, tuning, bpm, difficulty, chord_count, tags, favorite,
-  cover, (audio_path IS NOT NULL) AS has_audio, (preview_url != '') AS has_preview, (chart != '') AS has_chart, plays, last_played, created_at`;
+  cover, (audio_path IS NOT NULL) AS has_audio, (preview_url != '') AS has_preview, (youtube_id IS NOT NULL) AS has_video, (chart != '') AS has_chart, plays, last_played, created_at`;
 
 const SORTS = {
   recent: "created_at DESC, id DESC",
@@ -131,7 +137,7 @@ const SORTS = {
   plays: "plays DESC, fold(title)",
 };
 
-const rowOut = (r) => ({ ...r, favorite: !!r.favorite, has_audio: !!r.has_audio, has_preview: !!r.has_preview, has_chart: !!r.has_chart });
+const rowOut = (r) => ({ ...r, favorite: !!r.favorite, has_audio: !!r.has_audio, has_preview: !!r.has_preview, has_video: !!r.has_video, has_chart: !!r.has_chart });
 
 /* ---------- API ---------- */
 
@@ -177,23 +183,23 @@ const api = {
     return db
       .prepare(
         `INSERT INTO songs (title, artist, album, year, genre, song_key, capo, tuning, bpm, difficulty, chart, chord_count, notes,
-           tags, cover, audio_path, preview_url, duration_ms, source_id)
+           tags, cover, audio_path, preview_url, duration_ms, source_id, youtube_id)
          VALUES (@title, @artist, @album, @year, @genre, @song_key, @capo, @tuning, @bpm, @difficulty, @chart, @chord_count, @notes,
-           @tags, @cover, @audio_path, @preview_url, @duration_ms, @source_id)`
+           @tags, @cover, @audio_path, @preview_url, @duration_ms, @source_id, @youtube_id)`
       )
       .run(c).lastInsertRowid;
   },
 
   updateSong: (id, data) => {
-    const cur = db.prepare("SELECT cover, preview_url, duration_ms, source_id FROM songs WHERE id = ?").get(id);
+    const cur = db.prepare("SELECT cover, preview_url, duration_ms, source_id, youtube_id FROM songs WHERE id = ?").get(id);
     need(cur, "Morceau introuvable.");
     // La pochette, l'extrait et la durée viennent de la recherche : on les conserve si l'éditeur ne les renvoie pas
-    const c = cleanSong({ cover: cur.cover, preview_url: cur.preview_url, duration_ms: cur.duration_ms, source_id: cur.source_id, ...data });
+    const c = cleanSong({ cover: cur.cover, preview_url: cur.preview_url, duration_ms: cur.duration_ms, source_id: cur.source_id, youtube_id: cur.youtube_id, ...data });
     return db
       .prepare(
         `UPDATE songs SET title=@title, artist=@artist, album=@album, year=@year, genre=@genre, song_key=@song_key, capo=@capo,
            tuning=@tuning, bpm=@bpm, difficulty=@difficulty, chart=@chart, chord_count=@chord_count, notes=@notes, tags=@tags,
-           cover=@cover, audio_path=@audio_path, preview_url=@preview_url, duration_ms=@duration_ms WHERE id=@id`
+           cover=@cover, audio_path=@audio_path, preview_url=@preview_url, duration_ms=@duration_ms, youtube_id=@youtube_id WHERE id=@id`
       )
       .run({ ...c, id }).changes;
   },
@@ -232,6 +238,13 @@ const api = {
       mostPlayed: list("WHERE plays > 0", SORTS.plays, 5),
       recentlyAdded: list("", SORTS.recent, 6),
     };
+  },
+
+  // Vidéo YouTube du morceau : lien collé ou identifiant (null pour retirer)
+  setYoutube: ({ id, video }) => {
+    const vid = video ? Youtube.extractId(video) : null;
+    need(!video || vid, "Ce lien n'est pas une adresse de vidéo YouTube.");
+    return db.prepare("UPDATE songs SET youtube_id = ? WHERE id = ?").run(vid, id).changes;
   },
 
   /* ----- Association avec les fichiers audio de l'utilisateur ----- */

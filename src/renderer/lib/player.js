@@ -82,6 +82,7 @@
 
   async function start(url, info, keepQueue) {
     build();
+    if (A.video) A.video.pause(); // une seule source sonore à la fois
     if (!keepQueue) queue = null;
     showQueue();
     audio.src = url;
@@ -138,6 +139,7 @@
       document.body.classList.remove("has-player");
     },
     isPlaying: () => !!current && !audio.paused,
+    pauseAudio() { if (!audio.paused) audio.pause(); },
   };
 
   /* ----- Métronome ----- */

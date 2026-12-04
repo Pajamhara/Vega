@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta http-equiv="Content-Security-Policy"
-        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.mzstatic.com; media-src 'self' file: https:" />
+        content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*.mzstatic.com https://i.ytimg.com; frame-src https://www.youtube-nocookie.com; media-src 'self' file: https:" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Vega</title>
   <link rel="stylesheet" href="styles/theme.css" />
@@ -32,8 +32,10 @@
   <div id="tooltip"></div>
 
   <script src="../shared/chart.js"></script>
+  <script src="../shared/youtube.js"></script>
   <script src="lib/util.js"></script>
   <script src="lib/player.js"></script>
+  <script src="lib/video.js"></script>
   <script src="lib/forms.js"></script>
   <script src="views/dashboard.js"></script>
   <script src="views/library.js"></script>

@@ -60,4 +60,41 @@ async function findLyrics(fetchJson, { title, artist, duration_ms }) {
   };
 }
 
-module.exports = { coverUrlOk, mapItunes, searchSongs, pickLyrics, findLyrics };
+
+/* ---------- Vidéos YouTube (API officielle YouTube Data v3, avec la clé de l'utilisateur) ---------- */
+
+const decode = (t) => String(t || "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+
+function mapYoutube(json) {
+  const items = json && Array.isArray(json.items) ? json.items : [];
+  return items
+    .filter((it) => it && it.id && /^[A-Za-z0-9_-]{11}$/.test(String(it.id.videoId || "")) && it.snippet)
+    .map((it) => {
+      const t = it.snippet.thumbnails || {};
+      const thumb = (t.medium || t.default || {}).url || "";
+      return { id: it.id.videoId, title: decode(it.snippet.title), channel: decode(it.snippet.channelTitle), thumb: /^https:\/\/i\.ytimg\.com\//.test(thumb) ? thumb : "" };
+    });
+}
+
+// Messages d'erreur lisibles (la clé n'apparaît jamais dans un message)
+function youtubeError(status, json) {
+  const reason = json && json.error && json.error.errors && json.error.errors[0] && json.error.errors[0].reason;
+  const msg = (json && json.error && json.error.message) || "";
+  if (reason === "quotaExceeded" || reason === "dailyLimitExceeded" || reason === "rateLimitExceeded") return "Le quota gratuit de YouTube est atteint pour aujourd'hui. Réessaie demain ou colle le lien de la vidéo.";
+  if (reason === "keyInvalid" || /API key not valid/i.test(msg)) return "La clé API YouTube est invalide. Vérifie-la dans les réglages de la recherche automatique.";
+  if (reason === "accessNotConfigured" || reason === "forbidden" || /not been used|disabled/i.test(msg)) return "L'API « YouTube Data API v3 » n'est pas activée pour cette clé dans ton compte Google Cloud.";
+  return `YouTube a répondu par une erreur (${status}).`;
+}
+
+// fetchRaw(url) -> { ok, status, json } ; renvoie jusqu'à 6 vidéos lisibles hors de YouTube
+async function searchYoutube(fetchRaw, key, { title, artist } = {}) {
+  if (!key) { const e = new Error("Aucune clé API YouTube n'est configurée."); e.code = "NO_KEY"; throw e; }
+  const q = [artist, title].filter(Boolean).join(" ").trim();
+  if (!q) return [];
+  const params = new URLSearchParams({ part: "snippet", type: "video", videoEmbeddable: "true", videoSyndicated: "true", maxResults: "6", q, key });
+  const r = await fetchRaw(`https://www.googleapis.com/youtube/v3/search?${params}`);
+  if (!r.ok) throw new Error(youtubeError(r.status, r.json));
+  return mapYoutube(r.json);
+}
+
+module.exports = { coverUrlOk, mapItunes, searchSongs, pickLyrics, findLyrics, mapYoutube, searchYoutube, youtubeError };

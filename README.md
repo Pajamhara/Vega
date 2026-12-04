@@ -14,14 +14,16 @@ Même famille visuelle que Constellation, Astra, Atlas, Zenith et Orion (fond tr
 - **Défilement automatique** de la tablature à la vitesse de ton choix, ou en **suivant la musique** : la page avance au rythme du morceau en cours de lecture (si tu déplaces la page à la main, le suivi se désactive). **Métronome** réglé sur le tempo du morceau.
 - **Playlists** : range tes morceaux (« À apprendre », « Soirée feu de camp »…), réordonne-les avec ↑ ↓, filtre la bibliothèque par playlist et lis une playlist **à la suite** (⏮ ⏭ dans le lecteur ; les morceaux sans audio ni extrait sont sautés).
 - **Ta musique, automatiquement** : « 🎵 Associer ma musique » analyse le dossier de ton choix et relie chaque morceau à son fichier (titre et artiste retrouvés dans le nom du fichier ou du dossier, accents ignorés).
-- **Écoute en ligne** : boutons **YouTube** et **Spotify** qui ouvrent la recherche du morceau dans ton navigateur.
+- **Vidéo YouTube intégrée** : chaque morceau peut avoir sa vidéo, lue **dans Vega** avec le lecteur officiel de YouTube (vitesse de 0,5× à 1,5×, plein écran). La tablature peut **suivre la vidéo** pendant qu'elle joue. Une seule source sonore à la fois : lancer la vidéo met l'audio en pause, et inversement.
+- **Trouver la vidéo** : colle son lien YouTube, ou configure une **clé gratuite de l'API YouTube** pour que Vega la cherche tout seul et te propose les résultats. Si le propriétaire d'une vidéo interdit sa lecture hors de YouTube, Vega l'ouvre dans une **fenêtre de l'application** plutôt que dans ton navigateur.
+- **Spotify** : bouton qui ouvre la recherche du morceau dans ton navigateur.
 - **Bibliothèque** : recherche dans les titres, artistes **et paroles**, étiquettes, favoris, difficulté, tonalité, accordage, notes. Filtres « avec / sans accords », « avec audio ».
 - **Export** d'une tablature en texte, **Sauvegarder / Restaurer** (un `.zip` avec la base et les pochettes), icône de notification, mises à jour automatiques via GitHub.
 
 ## Ce que Vega ne fait pas (volontairement)
 
 - **Il ne récupère pas automatiquement** les tablatures d'Ultimate Guitar ou d'autres sites : leur contenu est protégé et leurs conditions d'utilisation interdisent l'extraction automatique. Tu retrouves une tablature sur le site de ton choix, tu **copies son texte** et tu le colles dans Vega, qui le met en forme et le garde dans ta bibliothèque.
-- **Il ne télécharge pas les morceaux entiers** depuis des services de streaming ou de vidéo : copier de la musique protégée est interdit. Pour écouter en jouant, utilise **tes propres fichiers** (association automatique de ton dossier de musique), l'**extrait de 30 secondes** fourni par le catalogue iTunes, ou les boutons **YouTube / Spotify** qui ouvrent le morceau dans ton navigateur.
+- **Il ne télécharge pas les morceaux entiers** depuis des services de streaming ou de vidéo : copier de la musique protégée est interdit. Pour écouter en jouant, utilise **tes propres fichiers** (association automatique de ton dossier de musique), l'**extrait de 30 secondes** fourni par le catalogue iTunes, ou la **vidéo YouTube lue dans son lecteur officiel** (elle n'est pas téléchargée, publicités comprises).
 
 Les paroles proviennent de la base communautaire [LRCLIB](https://lrclib.net). Elles restent la propriété de leurs auteurs : usage personnel uniquement.
 
@@ -31,7 +33,8 @@ Les paroles proviennent de la base communautaire [LRCLIB](https://lrclib.net). E
 2. Sur la fiche : **Modifier**, puis colle la tablature (ou importe un fichier, ou cherche les paroles et place les accords au-dessus).
 3. Associe ta musique : un fichier par morceau (**Choisir un fichier…**) ou tout ton dossier d'un coup (**🎵 Associer ma musique** dans la Bibliothèque). Le bouton **▶ Écouter** apparaît.
 4. Joue : ajuste la **vitesse**, pose une **boucle A–B** sur le passage difficile, lance le **défilement** (ou **🎧 Suivre l'audio**) et le **métronome**.
-5. Classe tes morceaux dans des **playlists** depuis leur fiche (**🎵 Playlists**) ou depuis la page Playlists.
+5. Pas de fichier audio ? Clique sur **▶ Vidéo YouTube** : choisis la vidéo parmi les résultats (avec une clé API) ou colle son lien, puis lance-la dans Vega.
+6. Classe tes morceaux dans des **playlists** depuis leur fiche (**🎵 Playlists**) ou depuis la page Playlists.
 
 ### Format d'une tablature
 
@@ -62,7 +65,7 @@ Stockées dans `%APPDATA%/Vega/` :
 |---|---|
 | `vega.db` (SQLite) | morceaux, tablatures, playlists, étiquettes, favoris, écoutes |
 | `covers/` | les pochettes téléchargées |
-| `config.json` | `theme`, `currency`, `windowWidth`, `windowHeight`, `closeToTray` |
+| `config.json` | `theme`, `currency`, `windowWidth`, `windowHeight`, `closeToTray`, et ta clé API YouTube si tu en as configuré une (elle reste sur ton ordinateur et n'est jamais affichée) |
 
 Tes **fichiers audio ne sont pas copiés** : Vega retient leur emplacement. Si tu les déplaces, associe-les de nouveau. La sauvegarde `.zip` contient la base et les pochettes, pas l'audio.
 
@@ -93,9 +96,16 @@ Les `*.blockmap` permettent des mises à jour différentielles et les `latest*.y
 
 Toute la palette est dans `src/renderer/styles/theme.css` (sombre et clair).
 
+## Vidéo YouTube : à savoir
+
+- **Clé API (facultative)** : crée-la gratuitement dans la console Google Cloud (active « YouTube Data API v3 », puis crée une clé). Le quota gratuit permet environ 100 recherches par jour. Sans clé, tout fonctionne en collant le lien de la vidéo.
+- **Vidéos non lisibles dans Vega** : certaines vidéos (souvent de maisons de disques) interdisent l'intégration. Vega le détecte et propose de les ouvrir dans une fenêtre de l'application.
+- **Quitter la fiche arrête la vidéo** (contrairement à l'audio, qui continue dans le lecteur du bas).
+- Vega s'identifie auprès de YouTube par l'adresse de son projet GitHub, comme l'exige YouTube pour les applications qui intègrent son lecteur.
+
 ## Idées pour la suite
 
-Paroles synchronisées qui défilent avec la musique, accordeur par le micro, mode concert (setlist plein écran), diagrammes pour d'autres instruments (ukulélé, basse), détection de la tonalité et du tempo d'un fichier audio, mode scène plein écran, import PDF.
+Mini-lecteur vidéo qui reste visible pendant le défilement, paroles synchronisées qui défilent avec la musique, accordeur par le micro, mode concert (setlist plein écran), diagrammes pour d'autres instruments (ukulélé, basse), détection de la tonalité et du tempo d'un fichier audio, mode scène plein écran, import PDF.
 
 ## Licence
 

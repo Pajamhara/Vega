@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, Menu, Tray, nativeImage, nativeTheme, net, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, dialog, Menu, Tray, nativeImage, nativeTheme, net, shell, session } = require("electron");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
@@ -72,6 +72,53 @@ async function netFetch(url, asBuffer) {
   }
 }
 const fetchJson = (url) => netFetch(url, false);
+
+// Comme netFetch, mais renvoie { ok, status, json } même en cas d'erreur HTTP (pour lire le motif de l'API YouTube)
+async function netFetchRaw(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const r = await net.fetch(url, { signal: ctrl.signal, headers: { "User-Agent": `Vega/${app.getVersion()} (https://github.com/Pajamhara/vega)` } });
+    let json = null;
+    try { json = await r.json(); } catch { /* corps vide ou non JSON */ }
+    return { ok: r.ok, status: r.status, json };
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("Le service ne répond pas. Réessaie dans un instant.");
+    throw new Error("Impossible de joindre le service : vérifie ta connexion Internet.");
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Adresse du projet, utilisée pour identifier Vega auprès de YouTube (lecteur intégré)
+const repoUrl = (() => {
+  try {
+    const r = require("../../package.json").repository;
+    const m = ((typeof r === "string" ? r : r && r.url) || "").match(/github\.com[/:]([^/]+\/[^/.]+)/);
+    return m ? `https://github.com/${m[1]}` : null;
+  } catch { return null; }
+})() || "https://github.com/Pajamhara/vega";
+
+// La clé API YouTube reste dans ce processus : l'interface sait seulement si elle existe
+const publicConfig = () => { const { youtubeApiKey, ...rest } = config.get(); return { ...rest, hasYoutubeKey: !!youtubeApiKey }; };
+
+// Fenêtre de secours pour les vidéos dont le propriétaire interdit la lecture intégrée
+let videoWin = null;
+function openVideoWindow(videoId) {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(String(videoId))) throw new Error("Vidéo invalide.");
+  const url = `https://www.youtube.com/watch?v=${videoId}`;
+  if (videoWin && !videoWin.isDestroyed()) { videoWin.loadURL(url); videoWin.focus(); return; }
+  const allowed = (u) => { try { return /(^|\.)(youtube\.com|google\.com|googlevideo\.com|gstatic\.com|ytimg\.com)$/.test(new URL(u).hostname); } catch { return false; } };
+  videoWin = new BrowserWindow({
+    width: 1000, height: 620, title: "Vega — vidéo", autoHideMenuBar: true, backgroundColor: "#000000",
+    webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition: "persist:vega-youtube" },
+  });
+  videoWin.setMenuBarVisibility(false);
+  videoWin.webContents.setWindowOpenHandler(({ url: u }) => { if (/^https:\/\//.test(u) && !allowed(u)) shell.openExternal(u); return { action: "deny" }; });
+  videoWin.webContents.on("will-navigate", (e, u) => { if (!allowed(u)) { e.preventDefault(); if (/^https:\/\//.test(u)) shell.openExternal(u); } });
+  videoWin.on("closed", () => { videoWin = null; });
+  videoWin.loadURL(url);
+}
 
 async function downloadCover(url) {
   if (!online.coverUrlOk(url)) throw new Error("Pochette non autorisée.");
@@ -178,12 +225,23 @@ const api = {
   },
 
   version: () => app.getVersion(),
-  getConfig: () => config.get(),
+  getConfig: () => publicConfig(),
   setConfig: (patch) => {
-    const c = config.save(patch || {});
-    if (patch && patch.theme) nativeTheme.themeSource = c.theme;
-    return c;
+    const { youtubeApiKey, ...safe } = patch || {}; // la clé ne se modifie que par setYoutubeKey
+    const c = config.save(safe);
+    if (safe.theme) nativeTheme.themeSource = c.theme;
+    return publicConfig();
   },
+
+  // Recherche automatique de la vidéo d'un morceau (API officielle YouTube, avec la clé de l'utilisateur)
+  searchYoutube: (args) => online.searchYoutube(netFetchRaw, config.get().youtubeApiKey, args || {}),
+  setYoutubeKey: (key) => {
+    const k = String(key || "").trim();
+    if (k && !/^[A-Za-z0-9_-]{20,80}$/.test(k)) throw new Error("Cette clé n'a pas le format attendu (une suite de lettres, chiffres, - et _).");
+    config.save({ youtubeApiKey: k });
+    return !!config.get().youtubeApiKey;
+  },
+  openVideoWindow: (videoId) => openVideoWindow(videoId),
 
   checkUpdates: () => updater.check({ isManual: true }),
   updateDownload: () => updater.download(),
@@ -378,6 +436,11 @@ app.whenReady().then(() => {
   fs.mkdirSync(coversDir(), { recursive: true });
   cleanupCovers();
   Menu.setApplicationMenu(null);
+  // YouTube exige que les applications qui intègrent son lecteur s'identifient par un en-tête Referer
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["https://www.youtube-nocookie.com/embed/*"] }, (details, cb) => {
+    details.requestHeaders["Referer"] = repoUrl;
+    cb({ requestHeaders: details.requestHeaders });
+  });
   createWindow();
   createTray();
   app.on("activate", showWindow); // clic sur l'icône du Dock (macOS)
