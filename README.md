@@ -13,6 +13,10 @@ Même famille visuelle que Constellation, Astra, Atlas, Zenith et Orion (fond tr
 - **Lecteur audio intégré** pour tes fichiers (mp3, m4a, flac, wav, ogg…) : **vitesse de 0,5× à 1,5× sans changer la hauteur du son**, **boucle A–B** pour travailler un passage, volume, barre d'espace pour lecture / pause. Le lecteur reste actif quand tu changes de page.
 - **Défilement automatique** de la tablature à la vitesse de ton choix, ou en **suivant la musique** : la page avance au rythme du morceau en cours de lecture (si tu déplaces la page à la main, le suivi se désactive). **Métronome** réglé sur le tempo du morceau.
 - **Playlists** : range tes morceaux (« À apprendre », « Soirée feu de camp »…), réordonne-les avec ↑ ↓, filtre la bibliothèque par playlist et lis une playlist **à la suite** (⏮ ⏭ dans le lecteur ; les morceaux sans audio ni extrait sont sautés).
+- **Mode concert** (🎤 sur la fiche d'un morceau, d'une playlist ou d'une setlist) : la tablature en très grand et en plein écran, avec défilement automatique, transposition à la volée, métronome au tempo du morceau et enchaînement des morceaux d'une setlist. Les barres se masquent d'elles-mêmes.
+- **Setlists** : la liste ordonnée d'un concert ou d'une répétition. Chaque morceau a sa **note de scène** (« capo 2, intro seul ») et sa **transposition propre à la setlist** ; Vega affiche la **durée totale** et permet de l'**exporter en texte**. Les playlists et les setlists ont chacune leur page.
+- **Paroles synchronisées** : « ⏱ Paroles synchronisées » récupère les paroles horodatées (base LRCLIB). Pendant la lecture (audio ou vidéo), la ligne en cours s'illumine ; un clic sur une ligne place la lecture à cet endroit.
+- **Mini-lecteur vidéo** : quand tu fais défiler la tablature pendant que la vidéo joue, elle reste visible en petit, en bas à droite (sans être rechargée), avec un bouton pour revenir à elle.
 - **Ta musique, automatiquement** : « 🎵 Associer ma musique » analyse le dossier de ton choix et relie chaque morceau à son fichier (titre et artiste retrouvés dans le nom du fichier ou du dossier, accents ignorés).
 - **Vidéo YouTube intégrée** : chaque morceau peut avoir sa vidéo, lue **dans Vega** avec le lecteur officiel de YouTube (vitesse de 0,5× à 1,5×, plein écran). La tablature peut **suivre la vidéo** pendant qu'elle joue. Une seule source sonore à la fois : lancer la vidéo met l'audio en pause, et inversement.
 - **Trouver la vidéo** : colle son lien YouTube, ou configure une **clé gratuite de l'API YouTube** pour que Vega la cherche tout seul et te propose les résultats. Si le propriétaire d'une vidéo interdit sa lecture hors de YouTube, Vega l'ouvre dans une **fenêtre de l'application** plutôt que dans ton navigateur.
@@ -96,6 +100,19 @@ Les `*.blockmap` permettent des mises à jour différentielles et les `latest*.y
 
 Toute la palette est dans `src/renderer/styles/theme.css` (sombre et clair).
 
+## Raccourcis du mode concert
+
+| Touche | Action |
+|---|---|
+| Espace | Démarrer / arrêter le défilement |
+| ↑ / ↓ | Vitesse du défilement + / − |
+| + / − | Taille du texte |
+| T / Maj+T | Transposer d'un demi-ton plus bas / plus haut |
+| → / ← | Morceau suivant / précédent (setlist) |
+| M | Métronome |
+| Début, Page ↑ / ↓ | Retour en haut, page précédente / suivante |
+| Échap | Quitter |
+
 ## Vidéo YouTube : à savoir
 
 - **Clé API (facultative)** : crée-la gratuitement dans la console Google Cloud (active « YouTube Data API v3 », puis crée une clé). Le quota gratuit permet environ 100 recherches par jour. Sans clé, tout fonctionne en collant le lien de la vidéo.
@@ -105,7 +122,7 @@ Toute la palette est dans `src/renderer/styles/theme.css` (sombre et clair).
 
 ## Idées pour la suite
 
-Mini-lecteur vidéo qui reste visible pendant le défilement, paroles synchronisées qui défilent avec la musique, accordeur par le micro, mode concert (setlist plein écran), diagrammes pour d'autres instruments (ukulélé, basse), détection de la tonalité et du tempo d'un fichier audio, mode scène plein écran, import PDF.
+Accordeur par le micro, diagrammes pour d'autres instruments (ukulélé, basse), détection de la tonalité et du tempo d'un fichier audio, mode scène plein écran, import PDF.
 
 ## Licence
 

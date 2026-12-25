@@ -39,7 +39,7 @@ async function searchSongs(fetchJson, q) {
 
 // Choisit la meilleure correspondance de paroles : même durée (à quelques secondes près) si connue
 function pickLyrics(list, { duration_ms } = {}) {
-  const usable = (Array.isArray(list) ? list : []).filter((x) => x && !x.instrumental && typeof x.plainLyrics === "string" && x.plainLyrics.trim());
+  const usable = (Array.isArray(list) ? list : []).filter((x) => x && !x.instrumental && ((typeof x.plainLyrics === "string" && x.plainLyrics.trim()) || (typeof x.syncedLyrics === "string" && x.syncedLyrics.trim())));
   if (!usable.length) return null;
   if (duration_ms) {
     const close = usable.filter((x) => x.duration && Math.abs(x.duration * 1000 - duration_ms) <= 5000);
@@ -53,9 +53,12 @@ async function findLyrics(fetchJson, { title, artist, duration_ms }) {
   const params = new URLSearchParams({ track_name: title, artist_name: artist || "" });
   const hit = pickLyrics(await fetchJson(`https://lrclib.net/api/search?${params}`), { duration_ms });
   if (!hit) return { found: false };
+  const synced = typeof hit.syncedLyrics === "string" && /\[\d+:\d{2}/.test(hit.syncedLyrics) ? hit.syncedLyrics.replace(/\r\n?/g, "\n").trim() : "";
+  const plain = typeof hit.plainLyrics === "string" && hit.plainLyrics.trim() ? hit.plainLyrics : require("../shared/lrc.js").toPlain(synced);
   return {
     found: true,
-    lyrics: hit.plainLyrics.replace(/\r\n?/g, "\n").trim(),
+    lyrics: plain.replace(/\r\n?/g, "\n").trim(),
+    synced, // paroles horodatées (format LRC), vide si le service n'en a pas
     matched: { title: hit.trackName, artist: hit.artistName, album: hit.albumName || "" },
   };
 }

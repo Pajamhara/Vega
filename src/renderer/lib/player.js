@@ -140,6 +140,7 @@
     },
     isPlaying: () => !!current && !audio.paused,
     pauseAudio() { if (!audio.paused) audio.pause(); },
+    seek(t) { if (current && Number.isFinite(t)) audio.currentTime = Math.max(0, t); },
   };
 
   /* ----- Métronome ----- */

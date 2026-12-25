@@ -8,6 +8,7 @@
   A.openSongForm = ({ song = null, prefill = {} } = {}) => {
     const s = { ...prefill, ...(song || {}) };
     let audioPath = s.audio_path || null;
+    let lrcText = s.lrc || ""; // paroles synchronisées (conservées telles quelles)
 
     A.openModal({
       title: song ? "Modifier le morceau" : "Nouveau morceau",
@@ -39,7 +40,7 @@
         <div class="field"><span>Tablature : accords au-dessus des paroles</span>
           <div class="edit-tools">
             <button type="button" class="btn small" id="import-file">📂 Importer un fichier</button>
-            <button type="button" class="btn small" id="get-lyrics">📝 Chercher les paroles</button>
+            <button type="button" class="btn small" id="get-lyrics">📝 Chercher les paroles</button><span class="muted" id="lrc-flag"></span>
             <select id="ins-section" aria-label="Insérer une section"><option value="">Insérer une section…</option>${SECTIONS.map((x) => `<option>${x}</option>`).join("")}</select>
             <button type="button" class="btn small" id="toggle-preview">👁 Aperçu</button>
           </div>
@@ -92,6 +93,8 @@
           } catch (e) { err.textContent = A.errMsg(e); }
         };
 
+        const flag = () => ($m("#lrc-flag").textContent = lrcText ? "✓ paroles synchronisées" : "");
+        flag();
         $m("#get-lyrics").onclick = async () => {
           const title = val(f, "title").trim();
           if (!title) return (err.textContent = "Saisis d'abord le titre (et l'artiste) du morceau.");
@@ -101,6 +104,7 @@
             if (!r.found) err.textContent = "Aucune parole trouvée pour ce morceau.";
             else {
               chart.value = (chart.value.trim() ? chart.value.replace(/\s+$/, "") + "\n\n" : "") + "[Paroles]\n" + r.lyrics;
+              if (r.synced) { lrcText = r.synced; flag(); }
               A.toast("Paroles ajoutées : place maintenant les accords au-dessus");
             }
           } catch (e) { err.textContent = A.errMsg(e); }
@@ -113,7 +117,7 @@
             title: val(f, "title"), artist: val(f, "artist"), album: val(f, "album"), year: val(f, "year"), genre: val(f, "genre"),
             song_key: val(f, "song_key"), capo: val(f, "capo"), tuning: val(f, "tuning"), bpm: val(f, "bpm"),
             difficulty: val(f, "difficulty"), tags: val(f, "tags"), chart: val(f, "chart"), notes: val(f, "notes"),
-            audio_path: audioPath, cover: s.cover || null, preview_url: s.preview_url || "", duration_ms: s.duration_ms || null, source_id: s.source_id || null,
+            audio_path: audioPath, lrc: lrcText || null, cover: s.cover || null, preview_url: s.preview_url || "", duration_ms: s.duration_ms || null, source_id: s.source_id || null,
           };
           try {
             let id = song && song.id;

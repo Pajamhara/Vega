@@ -21,8 +21,10 @@
         <div class="card-head"><h2>Vidéo</h2><div class="head-actions">
           <label class="ctl"><span class="lbl">Vitesse</span><select id="vspeed" aria-label="Vitesse de la vidéo">${speeds.map((x) => `<option value="${x}" ${x === 1 ? "selected" : ""}>${x} ×</option>`).join("")}</select></label>
           <button class="btn small" id="vchange">Changer</button><button class="btn small" id="vwindow" title="Ouvrir dans une fenêtre de Vega">Fenêtre</button><button class="btn small danger" id="vremove">Retirer</button></div></div>
-        <div class="video-box" id="video-box"><img src="https://i.ytimg.com/vi/${A.esc(song.youtube_id)}/hqdefault.jpg" alt="" /><button class="playbtn" id="vplay" aria-label="Lancer la vidéo">▶</button></div>
+        <div class="video-wrap" id="video-wrap"><div class="video-box" id="video-box"><img src="https://i.ytimg.com/vi/${A.esc(song.youtube_id)}/hqdefault.jpg" alt="" /><button class="playbtn" id="vplay" aria-label="Lancer la vidéo">▶</button></div>
+          <button class="mini-back" id="mini-back" hidden>⤴ Revenir à la vidéo</button></div>
         <div class="warn" id="video-msg" hidden></div></section>` : "";
+      const lrcCard = song.lrc ? `<section class="card" id="lrc-card"><div class="card-head"><h2>Paroles synchronisées</h2><span class="muted" id="lrc-state">Lance la lecture : la ligne en cours s'illumine. Clique sur une ligne pour t'y rendre.</span></div><div class="lrc" id="lrc"></div></section>` : "";
       const playLabel = song.audio_path ? "▶ Écouter" : song.preview_url ? "▶ Extrait de 30 s" : "";
       root.innerHTML = `
         <button class="btn small back" id="back">← Bibliothèque</button>
@@ -45,6 +47,8 @@
               <button class="btn ${song.favorite ? "on" : ""}" id="fav">${song.favorite ? "★ Favori" : "☆ Favori"}</button>
               <button class="btn" id="playlist">🎵 Playlists</button>
               <button class="btn" id="video-open" title="Voir la vidéo du morceau dans Vega">▶ Vidéo YouTube</button>
+              <button class="btn" id="concert" title="Tablature en très grand, plein écran" ${song.chart ? "" : "disabled"}>🎤 Mode concert</button>
+              ${song.lrc ? "" : `<button class="btn" id="get-lrc" title="Récupérer les paroles horodatées pour les suivre en musique">⏱ Paroles synchronisées</button>`}
               <button class="btn" id="sp" title="Ouvrir la recherche sur Spotify dans ton navigateur">Spotify ↗</button>
               <button class="btn" id="edit">Modifier</button>
               <button class="btn" id="export" ${song.chart ? "" : "disabled"}>Exporter</button>
@@ -54,6 +58,7 @@
           </div>
         </div>
         ${videoCard}
+        ${lrcCard}
         ${song.chart ? `
         <div class="songbar" role="toolbar" aria-label="Réglages de la tablature">
           <div class="ctl"><span class="lbl">Transposer</span><button class="btn small" id="tr-down" aria-label="Un demi-ton plus bas">−</button><span class="val" id="tr-val"></span><button class="btn small" id="tr-up" aria-label="Un demi-ton plus haut">+</button><button class="btn small" id="tr0" title="Revenir à l'original">↺</button></div>
@@ -71,6 +76,8 @@
 
       A.hydrateCovers(root);
       const $ = (s) => A.$(s, root);
+      const stops = []; // actions à exécuter en quittant la fiche (minuteurs, observateurs…)
+      cleanup = () => stops.forEach((fn) => fn());
 
       /* ----- Actions générales ----- */
       $("#back").onclick = () => A.go("library");
@@ -86,6 +93,55 @@
           onError: (code, text) => { msg.hidden = false; msg.innerHTML = `<span>${A.esc(text)}</span><button class="btn small" id="vwin2">Ouvrir dans une fenêtre Vega</button>`; $("#vwin2").onclick = openWin; },
         });
       };
+      $("#concert").onclick = () => A.concert.open({ entries: [{ id }], index: 0 });
+      const getLrc = $("#get-lrc");
+      if (getLrc) getLrc.onclick = async () => {
+        getLrc.disabled = true; getLrc.textContent = "Recherche…";
+        try {
+          const r = await A.api("findLyrics", { title: song.title, artist: song.artist, duration_ms: song.duration_ms });
+          if (r.found && r.synced) { await A.api("setLrc", { id, lrc: r.synced }); A.toast("Paroles synchronisées ajoutées"); A.refresh(); return; }
+          A.toast(r.found ? "Ce morceau n'a pas de paroles synchronisées dans la base." : "Aucune parole trouvée pour ce morceau.");
+        } catch (e) { A.toast(A.errMsg(e)); }
+        getLrc.disabled = false; getLrc.textContent = "⏱ Paroles synchronisées";
+      };
+
+      // Paroles synchronisées : la ligne en cours (audio ou vidéo) est mise en valeur, un clic y envoie la lecture
+      if (song.lrc) {
+        const lines = window.VegaLrc.parse(song.lrc).lines, box = $("#lrc");
+        box.innerHTML = lines.map((l, i) => `<div class="lrc-line" data-i="${i}">${A.esc(l.text) || "♪"}</div>`).join("");
+        let cur = -1;
+        const setActive = (i) => {
+          const old = box.querySelector(".lrc-line.on"); if (old) old.classList.remove("on");
+          cur = i;
+          const el = i >= 0 ? box.children[i] : null;
+          if (el) { el.classList.add("on"); box.scrollTop = el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2; }
+        };
+        box.addEventListener("click", (e) => {
+          const el = e.target.closest(".lrc-line"); if (!el) return;
+          if (!A.mediaSeek(id, lines[Number(el.dataset.i)].t)) A.toast("Lance d'abord la lecture (▶ Écouter ou la vidéo).");
+        });
+        const tick = setInterval(() => {
+          const p = A.mediaProgress(id);
+          if (!p) return;
+          const i = window.VegaLrc.activeIndex(lines, p.time);
+          if (i !== cur) setActive(i);
+        }, 200);
+        stops.push(() => clearInterval(tick));
+      }
+
+      // Mini-lecteur : quand la vidéo sort de l'écran pendant la lecture, elle flotte en bas à droite
+      if (song.youtube_id && "IntersectionObserver" in window) {
+        const wrap = $("#video-wrap"), vbox = $("#video-box"), back = $("#mini-back");
+        const io = new IntersectionObserver((entries) => {
+          const mini = !entries[0].isIntersecting && A.video.active();
+          vbox.classList.toggle("mini", mini);
+          back.hidden = !mini;
+        }, { threshold: 0.1 });
+        io.observe(wrap);
+        back.onclick = () => wrap.scrollIntoView({ behavior: "smooth", block: "center" });
+        stops.push(() => io.disconnect());
+      }
+
       $("#video-open").onclick = () => {
         if (!song.youtube_id) return A.openVideoFinder(song);
         $("#video-card").scrollIntoView({ behavior: "smooth", block: "center" });
@@ -220,7 +276,7 @@
       $("#metro").onclick = () => (A.metronome.running() ? stopMetro() : startMetro());
       $("#bpm").onchange = () => A.metronome.running() && startMetro();
 
-      cleanup = () => { stopLoop(); A.metronome.stop(); clearTimeout(saveTimer); };
+      stops.push(() => { stopLoop(); A.metronome.stop(); clearTimeout(saveTimer); });
     },
   };
 })(window.Vega);

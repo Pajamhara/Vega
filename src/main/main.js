@@ -224,6 +224,27 @@ const api = {
     return true;
   },
 
+  // Mode concert : plein écran
+  setFullscreen: (on) => { if (win && !win.isDestroyed()) win.setFullScreen(!!on); return !!on; },
+
+  // Exporte une setlist en fichier texte (ordre, tonalité, capo, tempo, notes, durée totale)
+  exportSetlist: async (id) => {
+    const pl = db.api.getPlaylist(id);
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: "Exporter la setlist",
+      defaultPath: `${pl.name.replace(/[\\/:*?"<>|]/g, "_")}.txt`,
+      filters: [{ name: "Texte", extensions: ["txt"] }],
+    });
+    if (canceled || !filePath) return false;
+    const mmss = (ms) => (ms ? `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}` : "");
+    const lines = pl.songs.map((s, i) => {
+      const meta = [s.song_key && `ton ${s.song_key}`, s.capo ? `capo ${s.capo}` : "", s.bpm && `${s.bpm} BPM`, s.entry_transpose != null && s.entry_transpose !== 0 ? `transposé ${s.entry_transpose > 0 ? "+" : ""}${s.entry_transpose}` : "", mmss(s.duration_ms)].filter(Boolean).join(" · ");
+      return `${String(i + 1).padStart(2, " ")}. ${s.title}${s.artist ? " - " + s.artist : ""}${meta ? "  (" + meta + ")" : ""}${s.entry_note ? "\n      → " + s.entry_note : ""}`;
+    });
+    fs.writeFileSync(filePath, `${pl.name}\n${"=".repeat(pl.name.length)}\n${pl.songs.length} morceaux${pl.total_ms ? " · " + mmss(pl.total_ms) : ""}\n\n${lines.join("\n")}\n`, "utf8");
+    return true;
+  },
+
   version: () => app.getVersion(),
   getConfig: () => publicConfig(),
   setConfig: (patch) => {

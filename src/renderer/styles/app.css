@@ -436,3 +436,31 @@ body.has-player main { padding-bottom: 84px; }
 ol.steps { margin: 10px 0 14px; padding-left: 20px; color: var(--muted); }
 ol.steps li { margin: 4px 0; }
 ol.steps a { color: var(--accent); }
+
+/* ---------- Vega : setlists, paroles synchronisées, mini-lecteur, mode concert ---------- */
+.pl-row.set { align-items: start; }
+.pl-row .entry { display: grid; grid-template-columns: 1fr 190px; gap: 8px; margin-top: 6px; }
+.pl-row .entry input, .pl-row .entry select { padding: 5px 8px; font-size: 13px; }
+.lrc { max-height: 280px; overflow: auto; text-align: center; padding: 12px 8px; scroll-behavior: smooth; }
+.lrc-line { padding: 4px 8px; font-size: 18px; color: var(--muted); cursor: pointer; border-radius: 8px; transition: color .2s, transform .2s; }
+.lrc-line:hover { background: var(--surface-2); }
+.lrc-line.on { color: var(--accent); font-weight: 700; transform: scale(1.04); }
+.video-wrap { position: relative; aspect-ratio: 16 / 9; max-width: 640px; }
+.video-wrap .video-box { position: absolute; inset: 0; max-width: none; }
+.video-box.mini { position: fixed; inset: auto 20px 96px auto; width: 340px; height: 191px; z-index: 45; box-shadow: 0 12px 40px rgba(0, 0, 0, .55); border: 1px solid var(--border); }
+.mini-back { position: fixed; right: 20px; bottom: 292px; z-index: 46; border: 0; border-radius: 999px; padding: 3px 12px; font-size: 12px; cursor: pointer; background: var(--accent); color: var(--accent-contrast); font-weight: 600; }
+.mini-back[hidden] { display: none; }
+body:not(.has-player) .video-box.mini { bottom: 20px; }
+body:not(.has-player) .mini-back { bottom: 216px; }
+
+#concert-mode { position: fixed; inset: 0; z-index: 300; background: var(--bg); display: flex; flex-direction: column; }
+#concert-mode .cc-top { display: flex; align-items: center; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--border); background: var(--surface); transition: opacity .3s; flex-wrap: wrap; }
+#concert-mode .cc-title { font-size: 18px; flex: 1; min-width: 200px; }
+#concert-mode .cc-note { background: var(--accent-soft); color: var(--accent); padding: 8px 20px; font-weight: 600; font-size: 16px; }
+#concert-mode .cc-note[hidden] { display: none; }
+#concert-mode .cc-chart { flex: 1; overflow-y: auto; padding: 18px 40px 160px; line-height: 1.5; max-width: 1400px; width: 100%; margin: 0 auto; }
+#concert-mode .cc-chart .ln { min-height: 1.5em; }
+#concert-mode .cc-bar { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center; align-items: center; gap: 8px; flex-wrap: wrap; padding: 12px 20px; background: linear-gradient(transparent, var(--surface) 45%); transition: opacity .3s; }
+#concert-mode .cc-bar .sep { width: 14px; }
+#concert-mode.idle .cc-top, #concert.idle .cc-bar { opacity: 0; }
+#concert-mode.idle { cursor: none; }

@@ -2,6 +2,7 @@
 const Database = require("better-sqlite3");
 const Chart = require("../shared/chart.js");
 const Youtube = require("../shared/youtube.js");
+const Lrc = require("../shared/lrc.js");
 
 let db = null;
 
@@ -78,6 +79,15 @@ function migrate() {
     db.exec("ALTER TABLE songs ADD COLUMN youtube_id TEXT");
     db.pragma("user_version = 3");
   }
+  if (version < 4) {
+    db.exec(`
+      ALTER TABLE songs ADD COLUMN lrc TEXT;                                          -- paroles synchronisées (LRC)
+      ALTER TABLE playlists ADD COLUMN kind TEXT NOT NULL DEFAULT 'playlist';         -- 'playlist' ou 'setlist'
+      ALTER TABLE playlist_songs ADD COLUMN note TEXT NOT NULL DEFAULT '';            -- note de scène (setlist)
+      ALTER TABLE playlist_songs ADD COLUMN transpose INTEGER;                        -- transposition propre à cette setlist
+    `);
+    db.pragma("user_version = 4");
+  }
 }
 
 /* ---------- Utilitaires ---------- */
@@ -123,11 +133,12 @@ function cleanSong(d) {
     duration_ms: intOrNull(d.duration_ms, 1000, 7200000),
     source_id: d.source_id ? str(d.source_id, 40) : null,
     youtube_id: Youtube.extractId(d.youtube_id),
+    lrc: d.lrc && Lrc.parse(d.lrc).lines.length ? String(d.lrc).slice(0, 80000) : null,
   };
 }
 
 const LIST_COLS = `id, title, artist, album, year, genre, song_key, capo, tuning, bpm, difficulty, chord_count, tags, favorite,
-  cover, (audio_path IS NOT NULL) AS has_audio, (preview_url != '') AS has_preview, (youtube_id IS NOT NULL) AS has_video, (chart != '') AS has_chart, plays, last_played, created_at`;
+  cover, (audio_path IS NOT NULL) AS has_audio, (preview_url != '') AS has_preview, (youtube_id IS NOT NULL) AS has_video, (lrc IS NOT NULL) AS has_lrc, duration_ms, (chart != '') AS has_chart, plays, last_played, created_at`;
 
 const SORTS = {
   recent: "created_at DESC, id DESC",
@@ -137,7 +148,7 @@ const SORTS = {
   plays: "plays DESC, fold(title)",
 };
 
-const rowOut = (r) => ({ ...r, favorite: !!r.favorite, has_audio: !!r.has_audio, has_preview: !!r.has_preview, has_video: !!r.has_video, has_chart: !!r.has_chart });
+const rowOut = (r) => ({ ...r, favorite: !!r.favorite, has_audio: !!r.has_audio, has_preview: !!r.has_preview, has_video: !!r.has_video, has_lrc: !!r.has_lrc, has_chart: !!r.has_chart });
 
 /* ---------- API ---------- */
 
@@ -183,23 +194,23 @@ const api = {
     return db
       .prepare(
         `INSERT INTO songs (title, artist, album, year, genre, song_key, capo, tuning, bpm, difficulty, chart, chord_count, notes,
-           tags, cover, audio_path, preview_url, duration_ms, source_id, youtube_id)
+           tags, cover, audio_path, preview_url, duration_ms, source_id, youtube_id, lrc)
          VALUES (@title, @artist, @album, @year, @genre, @song_key, @capo, @tuning, @bpm, @difficulty, @chart, @chord_count, @notes,
-           @tags, @cover, @audio_path, @preview_url, @duration_ms, @source_id, @youtube_id)`
+           @tags, @cover, @audio_path, @preview_url, @duration_ms, @source_id, @youtube_id, @lrc)`
       )
       .run(c).lastInsertRowid;
   },
 
   updateSong: (id, data) => {
-    const cur = db.prepare("SELECT cover, preview_url, duration_ms, source_id, youtube_id FROM songs WHERE id = ?").get(id);
+    const cur = db.prepare("SELECT cover, preview_url, duration_ms, source_id, youtube_id, lrc FROM songs WHERE id = ?").get(id);
     need(cur, "Morceau introuvable.");
     // La pochette, l'extrait et la durée viennent de la recherche : on les conserve si l'éditeur ne les renvoie pas
-    const c = cleanSong({ cover: cur.cover, preview_url: cur.preview_url, duration_ms: cur.duration_ms, source_id: cur.source_id, youtube_id: cur.youtube_id, ...data });
+    const c = cleanSong({ cover: cur.cover, preview_url: cur.preview_url, duration_ms: cur.duration_ms, source_id: cur.source_id, youtube_id: cur.youtube_id, lrc: cur.lrc, ...data });
     return db
       .prepare(
         `UPDATE songs SET title=@title, artist=@artist, album=@album, year=@year, genre=@genre, song_key=@song_key, capo=@capo,
            tuning=@tuning, bpm=@bpm, difficulty=@difficulty, chart=@chart, chord_count=@chord_count, notes=@notes, tags=@tags,
-           cover=@cover, audio_path=@audio_path, preview_url=@preview_url, duration_ms=@duration_ms, youtube_id=@youtube_id WHERE id=@id`
+           cover=@cover, audio_path=@audio_path, preview_url=@preview_url, duration_ms=@duration_ms, youtube_id=@youtube_id, lrc=@lrc WHERE id=@id`
       )
       .run({ ...c, id }).changes;
   },
@@ -240,6 +251,13 @@ const api = {
     };
   },
 
+  // Paroles synchronisées (format LRC) d'un morceau ; chaîne vide pour les retirer
+  setLrc: ({ id, lrc }) => {
+    const ok = lrc && Lrc.parse(lrc).lines.length;
+    need(!lrc || ok, "Ces paroles ne contiennent pas d'horodatage.");
+    return db.prepare("UPDATE songs SET lrc = ? WHERE id = ?").run(ok ? String(lrc).slice(0, 80000) : null, id).changes;
+  },
+
   // Vidéo YouTube du morceau : lien collé ou identifiant (null pour retirer)
   setYoutube: ({ id, video }) => {
     const vid = video ? Youtube.extractId(video) : null;
@@ -256,41 +274,52 @@ const api = {
   },
 
   /* ----- Playlists ----- */
-  listPlaylists: () => {
+  listPlaylists: ({ kind } = {}) => {
     const rows = db
       .prepare(
-        `SELECT p.*, (SELECT COUNT(*) FROM playlist_songs ps WHERE ps.playlist_id = p.id) AS song_count
-         FROM playlists p ORDER BY fold(p.name)`
+        `SELECT p.*, (SELECT COUNT(*) FROM playlist_songs ps WHERE ps.playlist_id = p.id) AS song_count,
+                (SELECT COALESCE(SUM(s.duration_ms), 0) FROM playlist_songs ps JOIN songs s ON s.id = ps.song_id WHERE ps.playlist_id = p.id) AS total_ms
+         FROM playlists p WHERE (@kind IS NULL OR p.kind = @kind) ORDER BY fold(p.name)`
       )
-      .all();
+      .all({ kind: kind === "setlist" || kind === "playlist" ? kind : null });
     const covers = db.prepare(
       `SELECT s.cover FROM playlist_songs ps JOIN songs s ON s.id = ps.song_id
        WHERE ps.playlist_id = ? AND s.cover IS NOT NULL ORDER BY ps.position LIMIT 4`
     );
     return rows.map((r) => ({ ...r, covers: covers.all(r.id).map((c) => c.cover) }));
   },
-
   getPlaylist: (id) => {
     const playlist = db.prepare("SELECT * FROM playlists WHERE id = ?").get(id);
     need(playlist, "Playlist introuvable.");
     const songs = db
-      .prepare(`SELECT ${LIST_COLS}, ps.position FROM songs JOIN playlist_songs ps ON ps.song_id = songs.id WHERE ps.playlist_id = ? ORDER BY ps.position`)
+      .prepare(
+        `SELECT ${LIST_COLS}, ps.position, ps.note AS entry_note, ps.transpose AS entry_transpose
+         FROM songs JOIN playlist_songs ps ON ps.song_id = songs.id WHERE ps.playlist_id = ? ORDER BY ps.position`
+      )
       .all(id)
       .map(rowOut);
-    return { ...playlist, songs };
+    return { ...playlist, songs, total_ms: songs.reduce((t, x) => t + (x.duration_ms || 0), 0) };
   },
 
-  createPlaylist: (name) => {
+  // Note de scène et transposition propres à un morceau d'une setlist (transpose null = transposition habituelle du morceau)
+  setEntry: ({ playlist_id, song_id, note, transpose }) => {
+    const t = transpose === "" || transpose == null ? null : Math.max(-11, Math.min(11, parseInt(transpose, 10) || 0));
+    return db
+      .prepare("UPDATE playlist_songs SET note = ?, transpose = ? WHERE playlist_id = ? AND song_id = ?")
+      .run(str(note, 300), t, playlist_id, song_id).changes;
+  },
+
+  createPlaylist: (name, kind) => {
     name = str(name, 60);
-    need(name, "Le nom de la playlist est obligatoire.");
-    need(!db.prepare("SELECT 1 FROM playlists WHERE name = ? COLLATE NOCASE").get(name), "Une playlist porte déjà ce nom.");
-    return db.prepare("INSERT INTO playlists (name) VALUES (?)").run(name).lastInsertRowid;
+    need(name, "Le nom est obligatoire.");
+    need(!db.prepare("SELECT 1 FROM playlists WHERE fold(name) = fold(?)").get(name), "Une playlist ou une setlist porte déjà ce nom.");
+    return db.prepare("INSERT INTO playlists (name, kind) VALUES (?, ?)").run(name, kind === "setlist" ? "setlist" : "playlist").lastInsertRowid;
   },
 
   renamePlaylist: (id, name) => {
     name = str(name, 60);
-    need(name, "Le nom de la playlist est obligatoire.");
-    need(!db.prepare("SELECT 1 FROM playlists WHERE name = ? COLLATE NOCASE AND id != ?").get(name, id), "Une playlist porte déjà ce nom.");
+    need(name, "Le nom est obligatoire.");
+    need(!db.prepare("SELECT 1 FROM playlists WHERE fold(name) = fold(?) AND id != ?").get(name, id), "Une playlist ou une setlist porte déjà ce nom.");
     return db.prepare("UPDATE playlists SET name = ? WHERE id = ?").run(name, id).changes;
   },
 

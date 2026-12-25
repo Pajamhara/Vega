@@ -4,6 +4,7 @@
     ["dashboard", "🏠", "Accueil"],
     ["library", "🎸", "Bibliothèque"],
     ["playlists", "🎵", "Playlists"],
+    ["setlists", "📋", "Setlists"],
     ["search", "🔎", "Rechercher"],
   ];
 
@@ -24,7 +25,7 @@
 
   A.go = (view) => {
     A.state.view = view;
-    if (view !== "playlists") A.state.playlistId = null;
+    A.state.playlistId = null; // un clic dans le menu ramène toujours à la liste
     A.refresh();
   };
 

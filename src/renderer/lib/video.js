@@ -58,6 +58,7 @@
       box.appendChild(frame);
     },
     setRate(r) { wantedRate = r; command("setPlaybackRate", [r]); },
+    seek(t) { if (st) st.time = t; command("seekTo", [t, true]); },
     pause() { if (st && st.state === 1) command("pauseVideo"); },
     active: () => !!frame,
     progress: () => (st ? { id: st.id, time: st.time, duration: st.duration, playing: st.state === 1 } : null),
@@ -68,8 +69,15 @@
   A.mediaProgress = (songId) => {
     const a = A.player && A.player.progress(), v = A.video.progress();
     const aOk = a && a.id === songId && a.duration > 0, vOk = v && v.id === songId && v.duration > 0;
-    if (aOk && a.playing) return a;
-    if (vOk && v.playing) return v;
-    return aOk ? a : vOk ? v : null;
+    if (aOk && a.playing) return { ...a, source: "audio" };
+    if (vOk && v.playing) return { ...v, source: "video" };
+    return aOk ? { ...a, source: "audio" } : vOk ? { ...v, source: "video" } : null;
+  };
+  // Se place à l'instant t (secondes) dans la source qui joue ce morceau
+  A.mediaSeek = (songId, t) => {
+    const p = A.mediaProgress(songId);
+    if (!p) return false;
+    if (p.source === "video") A.video.seek(t); else A.player.seek(t);
+    return true;
   };
 })(window.Vega);
